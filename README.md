@@ -148,6 +148,34 @@ How it works:
   - A model link that cannot be ordered (`model_unavailable`: sold out, inactive, no price, unknown)
     shows one friendly note under the hero (`gone.title`, `gone.body`, or `gone.bodyNoModels` when the
     shop lists no model), then the shop's models and the form without a preselected model.
+- Ready-made models sold by size (TICKET-088, ADR-0048 sections 5, 8, 10; BR-221, BR-222, BR-229; design
+  `docs/design/ready-made-sizes.md` section 8, S-29.R1 to R8):
+  - A model entry with `kind: "READY_MADE"` carries `sizes` (`[{size_code, available_pieces}]`, codes of the
+    form `^[0-9A-Z]{1,4}$` in the function's order, pieces 0..99 or null = unlimited). Its card, the sheet and
+    the chosen-model card show «جاهزة» (`size.readyTag`); card and sheet add `size.cardSizes` with the sizes
+    that still have pieces (each code an LTR isolate, `FREE` = `size.free`). No model-level «only N left»
+    for it (stock is per size). A ready-made model whose every size is at 0 is not listed (its link shows
+    `gone.*`).
+  - Chosen: the size fieldset (`size.*`) replaces the measurements section, right after the model question:
+    chips (sold out struck, disabled, own label `size.chipSoldOutLabel`; «آخر …» `size.chipLeft*` for 1..5),
+    a FREE-only model preselected, and the abaya picture (`assets/img/abaya-size.svg`, a copy of
+    `docs/design/assets/abaya-size.svg`, inlined by build.py without its ids) with the size badge centred
+    on (142, 284) of its viewBox, never mirrored (`size.pictureEmpty` until a size is chosen). Pieces 1 to
+    min(99, size); `model.left*` for 1..5, `form.piecesCapSize` at a 6..98 cap; the total as before. The
+    desired date may be today (`min_desired_date_ready_made`; the made-to-measure minimum when absent).
+  - The POST adds `size_code` and always `measurement_mode: "SHOP"` without measurements for a ready-made
+    model; never a size for a made-to-measure model.
+  - Refusals: no size → `err.sizeRequired` (also `422 size_required`, after a re-read); `409
+    stock_insufficient` for the size: a count above 0 lowers the pieces (`send.sizeStockShort` above the
+    button), 0 marks the chip sold out and clears the choice (`send.sizeSoldOut` at the fieldset), no size
+    left → the friendly note as for any sold-out model; `422 size_not_offered` re-reads the document (the
+    chip and the choice go, `send.sizeUnavailable`). Every typed value stays; nothing is resent by itself.
+  - Confirmation: `confirm.summarySize` after the model line; WhatsApp `wa.modelSize` (1 piece) or
+    `wa.modelSizePieces`.
+  - A function answer without `kind` / `sizes` (before TICKET-085): every model is made to measure and the
+    page is exactly as before.
+  - `order-strings.js` now also carries the six ids of ADR-0041 (`branch.*`, `privacy.*`, TICKET-068, not
+    used yet): the strings file holds every id of the web copy deck (the deck test compares them).
 - Owner-written texts are always written as text (`textContent`), never parsed as markup.
 - A new `client_request_id` whenever the form content changes; a resend of the unchanged form (lost
   answer, bot check failed, rate limit) reuses it, with a fresh Turnstile token each time. Switching the
@@ -172,16 +200,23 @@ Already done (nothing to do): the Turnstile widget exists (hostnames `darjina.co
 its public site key is in `o/config.js` (commit caa72a6) and its secret key is the Edge Function secret
 `TURNSTILE_SECRET_KEY`.
 
-Product owner, release order for this version (ADR-0038 section 6 as amended by section 8 item 2; a
-push publishes darjina.com). Keep this order: the new `online-order` works against batch 11, while the
-batch 11 function answers a stock refusal with a generic error, so the function goes first. This page
-works with both functions (no `available_pieces` = unlimited; the old error shows "could not be sent").
-1. Main repository: redeploy the Edge Function `online-order` with Verify JWT off and run its checks
-   (`supabase/functions/README.md`, "Redeploy for batch 12").
-2. Main repository: run DB script 12 (`supabase/manual/12_ticket052_model_stock.sql`), then its probe `supabase/scripts/post12-anon-check.ps1 -Mode post12`.
+Product owner, release order for this version (TICKET-088, ready-made models; ADR-0048 section 8; a
+push publishes darjina.com). This page works with the function before and after TICKET-085 (no `kind` =
+every model made to measure, the page as before), so it may go live any time after step 1; it must be
+live before an owner lists a ready-made model, because the page live today shows such a model without
+a size picker and its orders are refused (`422 size_required`, shown as "could not be sent").
+1. Main repository: redeploy the Edge Function `online-order` (TICKET-085) with Verify JWT off and run its
+   checks (`supabase/functions/README.md`, "Redeploy for batch 16").
+2. Main repository: run DB script 16 (`supabase/manual/16_ticket084_ready_made_sizes.sql`), then its probe
+   `supabase/scripts/post16-anon-check.ps1 -Mode post16`.
 3. This repository: `python tools/build.py`, `node tools/test_order.mjs`, then (only with the product
    owner's approval) `git push origin main` (the remote `origin` is the darjina-site repository).
-4. Merge `next` into `main` in the main repository.
-5. On a phone: open `https://darjina.com/o/<handle>` (prices, «only N left» on a model with 1 to 5
-   pieces), a model link with 2 pieces (total), a link to a sold-out or inactive model (friendly note
-   and the other models), and send one test request, then reject it in the app (its pieces come back).
+4. The app (TICKET-086/087) and the merge of `next` into `main` follow their own tickets.
+5. On a phone: open `https://darjina.com/o/<handle>` (made-to-measure models as before; a ready-made
+   model's «جاهزة» tag and sizes), a ready-made model link (size chips, sold-out size struck, «آخر …»,
+   the abaya picture with the chosen size, pieces capped by the size, today allowed as the date), a
+   FREE-only model (preselected), and send one sized test request (confirmation and WhatsApp text with
+   the size), then reject it in the app (its pieces come back to that size).
+
+Earlier releases (batch 12 stock, TICKET-055; batch 11, TICKET-051) are live; their steps are in the git
+history of this file.

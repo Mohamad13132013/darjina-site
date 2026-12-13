@@ -428,6 +428,18 @@ def measurements_html():
             + "".join(spots) + '</div>\n<div class="o-ml">' + "".join(rows) + "</div>")
 
 
+def size_picture_html():
+    """The abaya picture of a ready-made order (TICKET-088, S-29.R2 to R7): assets/img/abaya-size.svg, a copy
+    of docs/design/assets/abaya-size.svg (the garment outline only), inline so it follows the CSS colour; its
+    ids are dropped (the measurement picture on the same page has the same `garment` id). order.js draws
+    the size badge over it, centred on (142, 284) of the viewBox."""
+    svg = (ROOT / "assets" / "img" / "abaya-size.svg").read_text(encoding="utf-8")
+    if 'viewBox="0 0 360 480"' not in svg or 'id="size-slot" x="32" y="242" width="220" height="84"' not in svg:
+        raise SystemExit("abaya-size.svg: viewBox or size slot changed; check the badge position in order.css")
+    svg = re.sub(r'\sid="[^"]*"', "", abaya_svg(svg))
+    return svg.replace('class="o-pic-svg"', 'class="o-szpic-svg"', 1)
+
+
 def fill_texts(text, strings):
     """Write the Arabic text into every empty element with data-s="<id>" and the attributes named by
     data-s-attr="attr=<id>;..." (order.js rewrites the same places when the language changes)."""
@@ -501,6 +513,7 @@ def build_order_page():
     body = (TOOLS / "pages" / "o.html").read_text(encoding="utf-8")
     body = re.sub(r"^\s*<!--.*?-->\s*", "", body, flags=re.S)  # the source's own header comment
     body = body.replace("{{measurements}}", measurements_html())
+    body = body.replace("{{abaya-size}}", size_picture_html())
     body = re.sub(r"\{\{icon:([\w-]+)\}\}", lambda m: icon(m.group(1)), body)
     body = fill_texts(body, strings["ar"])
     out = ROOT / "o" / "index.html"

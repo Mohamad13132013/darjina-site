@@ -99,6 +99,19 @@
             <p class="o-er" id="f-model-err" hidden></p>
           </fieldset>
 
+          <!-- TICKET-088 (S-29.R2 to R7): a ready-made model's size, in place of the measurements section. -->
+          <fieldset class="o-f o-set o-size" data-field="size" id="f-size" aria-describedby="f-size-err" hidden>
+            <legend class="o-lab" data-s="size.title"></legend>
+            <p class="o-hl" data-s="size.intro"></p>
+            <div class="o-szs" id="f-size-list"></div>
+            <p class="o-er" id="f-size-err" hidden></p>
+            <div id="f-size-note" hidden></div>
+            <div class="o-szrow">
+              <div class="o-szpic" id="f-size-pic" aria-hidden="true">{{abaya-size}}<span class="o-szb o-szb--empty" id="f-size-badge"></span></div>
+              <p class="o-hl" id="f-size-empty" data-s="size.pictureEmpty"></p>
+            </div>
+          </fieldset>
+
           <fieldset class="o-f o-set" data-field="branch" id="f-branch" aria-describedby="f-branch-err" hidden>
             <legend class="o-lab" data-s="form.branch"></legend>
             <div class="o-choice" id="f-branch-list"></div>
@@ -170,7 +183,7 @@
       <span class="o-ring">{{icon:check}}</span>
       <div role="status"><h2 id="o-confirm-title" tabindex="-1" data-s="confirm.title"></h2></div>
       <p data-s="confirm.body"></p>
-      <div class="o-sum"><p id="o-sum-model"></p><p id="o-sum-pieces"></p><p id="o-sum-amount" hidden></p><p id="o-sum-branch"></p></div>
+      <div class="o-sum"><p id="o-sum-model"></p><p id="o-sum-size" hidden></p><p id="o-sum-pieces"></p><p id="o-sum-amount" hidden></p><p id="o-sum-branch"></p></div>
       <div class="o-ok-wa" id="o-confirm-wa" hidden>
         <a class="btn o-block" id="o-confirm-wa-link" target="_blank" rel="noopener noreferrer">{{icon:chat}}<span data-s="confirm.whatsapp"></span></a>
         <p class="o-hl" data-s="confirm.whatsappHelp"></p>

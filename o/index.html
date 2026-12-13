@@ -132,6 +132,31 @@
             <p class="o-er" id="f-model-err" hidden></p>
           </fieldset>
 
+          <!-- TICKET-088 (S-29.R2 to R7): a ready-made model's size, in place of the measurements section. -->
+          <fieldset class="o-f o-set o-size" data-field="size" id="f-size" aria-describedby="f-size-err" hidden>
+            <legend class="o-lab" data-s="size.title">المقاس</legend>
+            <p class="o-hl" data-s="size.intro">عباية جاهزة: اختاري مقاسك، ولا حاجة إلى أخذ المقاسات.</p>
+            <div class="o-szs" id="f-size-list"></div>
+            <p class="o-er" id="f-size-err" hidden></p>
+            <div id="f-size-note" hidden></div>
+            <div class="o-szrow">
+              <div class="o-szpic" id="f-size-pic" aria-hidden="true"><svg class="o-szpic-svg" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 480">
+  <g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M116 24 L137 60"/>
+    <path d="M164 24 L143 60"/>
+    <path d="M137 60 L137 448"/>
+    <path d="M143 60 L143 448"/>
+    <path d="M116 24 Q98 36 72 46 C62 100 44 180 22 220 L56 238 L96 86"/>
+    <path d="M98 92 C90 140 76 210 70 260 C64 320 58 390 54 448"/>
+    <path d="M54 448 Q148 452 242 448"/>
+    <path d="M164 24 Q182 40 210 44 L332 38 L326 106 L214 100 Q196 100 194 116 C194 140 204 160 208 190 C216 260 230 360 242 448"/>
+  </g>
+  <rect x="32" y="242" width="220" height="84" rx="18" fill="none" stroke="none"/>
+</svg><span class="o-szb o-szb--empty" id="f-size-badge"></span></div>
+              <p class="o-hl" id="f-size-empty" data-s="size.pictureEmpty">اختاري مقاسك ليظهر هنا</p>
+            </div>
+          </fieldset>
+
           <fieldset class="o-f o-set" data-field="branch" id="f-branch" aria-describedby="f-branch-err" hidden>
             <legend class="o-lab" data-s="form.branch">الفرع</legend>
             <div class="o-choice" id="f-branch-list"></div>
@@ -267,7 +292,7 @@
       <span class="o-ring"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
       <div role="status"><h2 id="o-confirm-title" tabindex="-1" data-s="confirm.title">وصل طلبك</h2></div>
       <p data-s="confirm.body">سيتواصل معك المحل قريباً لتأكيد التفاصيل والسعر.</p>
-      <div class="o-sum"><p id="o-sum-model"></p><p id="o-sum-pieces"></p><p id="o-sum-amount" hidden></p><p id="o-sum-branch"></p></div>
+      <div class="o-sum"><p id="o-sum-model"></p><p id="o-sum-size" hidden></p><p id="o-sum-pieces"></p><p id="o-sum-amount" hidden></p><p id="o-sum-branch"></p></div>
       <div class="o-ok-wa" id="o-confirm-wa" hidden>
         <a class="btn o-block" id="o-confirm-wa-link" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3.5 20.5l1.6-4.3A8.5 8.5 0 1 1 20.5 11.5z"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" stroke-width="2.6"/></svg><span data-s="confirm.whatsapp">مراسلة المحل على واتساب</span></a>
         <p class="o-hl" data-s="confirm.whatsappHelp">يفتح واتساب برسالة جاهزة عن طلبك.</p>

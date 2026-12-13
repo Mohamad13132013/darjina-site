@@ -304,7 +304,7 @@ test('validation mirrors BR-108 (negative cases)', () => {
   assert.equal(d.id, 'err.dateEarly');
   assert.deepEqual(d.vars.date, { text: '23/11/2026', ltr: true });
   assert.equal(e({ date: '2026-11-23' }).date, undefined);
-  assert.deepEqual(O.FIELD_ORDER.slice(0, 5), ['name', 'phone', 'model', 'insta', 'branch']);
+  assert.deepEqual(O.FIELD_ORDER.slice(0, 6), ['name', 'phone', 'model', 'insta', 'size', 'branch'], 'TICKET-088: the size right after the model');
 });
 
 test('Instagram link check as the server (private.online_instagram_url)', () => {
@@ -449,7 +449,7 @@ test('W10: platform 404 and a failing function end on "not available"; framed pa
 test('W8: after a re-fetch the page checks again; one branch left, no models left', () => {
   const form = { kind: 'pick', chosen: 'm1', branchId: DOC.branches[0].id };
   const oneBranch = { ...DOC, branches: [DOC.branches[1]] };
-  assert.deepEqual(O.afterRefresh(form, oneBranch), { kind: 'pick', chosen: 'm1', branchId: null, lostModel: false });
+  assert.deepEqual(O.afterRefresh(form, oneBranch), { kind: 'pick', chosen: 'm1', size: null, branchId: null, lostModel: false });
   const v1 = { ...base(), branchId: null };
   const branchRefusal = O.outcome(400, { error: 'branch_inactive' });
   assert.deepEqual(O.refusalErrors(branchRefusal, v1, oneBranch, true), {}, 'one branch left: no branch error (the server sets it)');
@@ -460,13 +460,13 @@ test('W8: after a re-fetch the page checks again; one branch left, no models lef
 
   const noModels = { ...DOC, models: [] };
   const kept = O.afterRefresh(form, noModels);
-  assert.deepEqual(kept, { kind: 'insta', chosen: null, branchId: form.branchId, lostModel: true }, 'only the link field is left (ADR-0037)');
+  assert.deepEqual(kept, { kind: 'insta', chosen: null, size: null, branchId: form.branchId, lostModel: true }, 'only the link field is left (ADR-0037)');
   const e = O.refusalErrors(O.outcome(400, { error: 'invalid_input' }), { ...base(), kind: kept.kind, chosen: kept.chosen }, noModels, true);
   assert.deepEqual(Object.keys(e), ['insta']);
   assert.equal(e.insta.id, 'err.instagramRequired');
   assert.equal(O.afterRefresh({ kind: 'insta', chosen: null, branchId: null }, DOC).kind, 'insta', 'models back: the typed link stays chosen');
   const gone = O.afterRefresh({ kind: 'pick', chosen: 'm1', branchId: null }, { ...DOC, models: [DOC.models[0]] });
-  assert.deepEqual(gone, { kind: 'pick', chosen: null, branchId: null, lostModel: true });
+  assert.deepEqual(gone, { kind: 'pick', chosen: null, size: null, branchId: null, lostModel: true });
   assert.equal(O.refusalErrors({ kind: 'refresh' }, { ...base(), chosen: null }, DOC, true).model.id, 'err.modelRequired');
   assert.deepEqual(O.refusalErrors({ kind: 'refresh' }, base(), DOC, true), {}, 'nothing left to mark: the page shows send.server');
 
@@ -1016,7 +1016,7 @@ test('TICKET-055 T10: the confirmation and the WhatsApp text carry the pieces an
   assert.equal(wa(one, 'ar'), O.fillText(STRINGS.ar['wa.model'], { code: 'm3', name: 'عباية سوداء كلاسيكية', customerName: 'Hind' }), '1 piece keeps wa.model');
   assert.doesNotMatch(wa(two, 'ar'), /25\.500/, 'never the one-piece price as the amount of a 2-piece order');
   const page = read('o/index.html');
-  assert.match(page, /<p id="o-sum-model"><\/p><p id="o-sum-pieces"><\/p><p id="o-sum-amount" hidden><\/p>/);
+  assert.match(page, /<p id="o-sum-model"><\/p><p id="o-sum-size" hidden><\/p><p id="o-sum-pieces"><\/p><p id="o-sum-amount" hidden><\/p>/);
 });
 
 test('TICKET-055 T11: every new text exists in both languages with its placeholders; model.unavailable is gone', () => {
@@ -1117,9 +1117,10 @@ test('TICKET-055 follow-up: the stock note above the button shows the outcome\'s
     }
   }
   const body = fnBody(read('assets/js/order.js'), 'renderPieces');
-  assert.match(body, /renderOnce\(note, s === null \? '' : \[st\.lang, s\.id, s\.count\]\.join\('\|'\), function \(\) \{/,
+  assert.match(body, /renderOnce\(note, s === null \? '' : \[st\.lang, s\.id, s\.count, s\.size\]\.join\('\|'\), function \(\) \{/,
     'rebuilt when the text changes (stockShort → stockChangedChoice)');
-  assert.match(body, /frag\(s\.id, s\.count === null \? \{\} : \{ count: ltr\(String\(s\.count\)\) \}\)/, 'the outcome\'s id, count only for stockShort');
+  assert.match(body, /frag\(s\.id, s\.count === null \? \{\} : \{ count: ltr\(String\(s\.count\)\), size: s\.size \? sizeVar\(s\.size\) : null \}\)/,
+    'the outcome\'s id, count only for stockShort (and the size of send.sizeStockShort, TICKET-088)');
   assert.match(fnBody(read('assets/js/order.js'), 'stockRefused'),
     /if \(s\.stock === null\) return focusAlert;\s+return function \(\) \{\s+const n = \$\('o-stock'\)\.firstChild;/, 'focus goes to the note');
 });
@@ -1235,6 +1236,284 @@ test('TICKET-055 review fix W8: every amount the Number()-based page showed stil
   }
   assert.equal(O.modelPrice({ from_price: 0.1 + 0.2, from_price_currency: 'BHD', minor_units: 3 }), '0.300' + NBSP + 'BHD');
 });
+
+// ------------------------------------------------------------------------------------------------
+// TICKET-088 (ADR-0048 sections 5, 8, 10; BR-221, BR-222, BR-229; design ready-made-sizes.md section 8,
+// wireframe frames S-29.R1 to R8): ready-made models ordered by size.
+
+/** The function's answer of 12/12/2026 (S-29.R1): rm1 S 2, M 5, L 1, XL 0; rm2 FREE unlimited; m1 made
+ * to measure; rm3 every size 0 (the server lists none such; the page drops it too). */
+const RM1 = { code: 'rm1', name: 'عباية جاهزة سوداء', from_price: '22.000', from_price_currency: 'BHD', minor_units: 3, available_pieces: 8,
+  kind: 'READY_MADE', sizes: [{ size_code: 'S', available_pieces: 2 }, { size_code: 'M', available_pieces: 5 },
+    { size_code: 'L', available_pieces: 1 }, { size_code: 'XL', available_pieces: 0 }], photo_urls: [] };
+const RM2 = { code: 'rm2', name: 'عباية فري سايز مطرزة', from_price: 15, from_price_currency: 'BHD', minor_units: 3, available_pieces: null,
+  kind: 'READY_MADE', sizes: [{ size_code: 'FREE', available_pieces: null }], photo_urls: [] };
+const RM3 = { ...RM1, code: 'rm3', available_pieces: 0, sizes: [{ size_code: 'S', available_pieces: 0 }] };
+const M1R = { ...M1, kind: 'MADE_TO_MEASURE', sizes: [] };
+const rawR = (models, extra = {}) => raw55(models, { min_desired_date: '2026-12-26', min_desired_date_ready_made: '2026-12-12', ...extra });
+const R = O.sanitizeDoc(rawR([RM1, RM2, M1R, RM3]), 'https:');
+const vR = (patch) => ({ ...base(), name: 'Sara', phone: '36990011', branchId: null, chosen: 'rm1', size: 'M', pieces: '2', notes: '', ...patch });
+
+test('TICKET-088 R1: ready-made entries: kind, sizes, no model-level stock; fully sold-out ones are not listed', () => {
+  assert.deepEqual(R.models.map((m) => [m.code, m.kind]), [['rm1', 'READY_MADE'], ['rm2', 'READY_MADE'], ['m1', 'MADE_TO_MEASURE']]);
+  const rm1 = O.findModel(R, 'rm1');
+  assert.deepEqual(rm1.sizes, RM1.sizes, 'every offered size, sold-out ones too (shown struck, OQ-254)');
+  assert.equal(rm1.available_pieces, null, 'the model-level sum is not used: no «only N left» on the card');
+  assert.equal(O.stockLeft(rm1), null);
+  assert.deepEqual(O.openSizes(rm1).map((s) => s.size_code), ['S', 'M', 'L'], 'the card line leaves XL out');
+  assert.equal(O.fillText(STRINGS.ar['size.cardSizes'], { sizes: 'S · M · L' }), 'المقاسات: S · M · L');
+  assert.equal(O.findModel(R, 'rm3'), null, 'every size at 0: not listed');
+  // Sizes are checked as the function does: the size-code form, each code once, pieces clamped to 99.
+  const odd = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'm', available_pieces: 3 }, { size_code: 'XXXXL', available_pieces: 3 },
+    { size_code: '5XL', available_pieces: 150 }, { size_code: '5XL', available_pieces: 1 }, { size_code: 'S', available_pieces: -1 },
+    { size_code: 'L', available_pieces: '2' }, null, { available_pieces: 4 }] }]), 'https:');
+  assert.deepEqual(odd.models[0].sizes, [{ size_code: '5XL', available_pieces: 99 }, { size_code: 'S', available_pieces: null },
+    { size_code: 'L', available_pieces: null }]);
+  // A ready-made entry without a usable size cannot be ordered: not listed, its link is unavailable.
+  const none = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'x' }] }, M1R], { model: { code: 'rm1' } }), 'https:');
+  assert.deepEqual([none.models.map((m) => m.code), none.model, none.model_unavailable], [['m1'], null, true]);
+  const soldLink = O.sanitizeDoc(rawR([RM3, M1R], { model: RM3, model_unavailable: false }), 'https:');
+  assert.deepEqual([soldLink.model, soldLink.model_unavailable], [null, true], 'gone.* exactly as for a sold-out model');
+  assert.equal(R.min_desired_date_ready_made, '2026-12-12');
+  assert.equal(O.sanitizeDoc(rawR([RM1], { min_desired_date_ready_made: '12/12/2026' }), 'https:').min_desired_date_ready_made, null);
+});
+
+test('TICKET-088: an answer without kind / sizes (function before TICKET-085): every model made to measure, page unchanged', () => {
+  const old = O.sanitizeDoc(raw55([M4, M3, M1, { ...M1, code: 'x9', kind: 'SOMETHING', sizes: [{ size_code: 'M', available_pieces: 1 }] }]), 'https:');
+  assert.deepEqual(old.models.map((m) => [m.code, m.kind, m.sizes.length, m.available_pieces]),
+    [['m4', 'MADE_TO_MEASURE', 0, 1], ['m3', 'MADE_TO_MEASURE', 0, 3], ['m1', 'MADE_TO_MEASURE', 0, null], ['x9', 'MADE_TO_MEASURE', 0, null]]);
+  assert.equal(old.min_desired_date_ready_made, null);
+  const v = { ...base(), branchId: null, chosen: 'm3', size: 'M', pieces: '3' };
+  assert.deepEqual(O.validate(v, old), {});
+  const p = O.buildPayload(v, old);
+  assert.equal('size_code' in p, false, 'never a size for a made-to-measure model');
+  assert.equal(O.chosenModel(v, old), O.findModel(old, 'm3'), 'the model itself');
+  assert.equal('size' in O.confirmSnapshot(v, p, old), false);
+  assert.equal(O.piecesHelp(O.findModel(old, 'm3'), 3).id, 'model.leftFew');
+  assert.deepEqual(O.piecesHelp({ available_pieces: 8 }, 8), { id: 'form.piecesCap', vars: { count: { text: '8', ltr: true } } });
+});
+
+test('TICKET-088 R2/R3: size chips, the pieces cap and the line under the stepper follow the chosen size', () => {
+  const hint = (n) => O.sizeHint({ size_code: 'M', available_pieces: n });
+  assert.deepEqual([0, 1, 2, 3, 5].map((n) => hint(n).id), ['size.chipSoldOut', 'size.chipLeft1', 'size.chipLeft2', 'size.chipLeftFew', 'size.chipLeftFew']);
+  assert.deepEqual(hint(5).vars, { count: { text: '5', ltr: true } });
+  for (const n of [6, 99, null]) assert.equal(hint(n), null, `${n}: the code only (OQ-257)`);
+  // M chosen (5 left): cap 5, «بقيت 5 قطع فقط» from the start, total 44.000 BHD for 2.
+  const m = O.chosenModel(vR({}), R);
+  assert.deepEqual([m.code, m.size, m.available_pieces, O.pieceCap(m)], ['rm1', 'M', 5, 5]);
+  assert.deepEqual(O.piecesHelp(m, 2), { id: 'model.leftFew', vars: { count: { text: '5', ltr: true } } });
+  assert.equal(O.orderTotal(m, 2).total, '44.000' + NBSP + 'BHD');
+  assert.equal(O.orderTotal(m, 6), null, 'never beyond the size');
+  // Before a size is chosen: no cap and no line; a size with 6 to 98 says form.piecesCapSize at the cap.
+  const noSize = O.chosenModel(vR({ size: null }), R);
+  assert.deepEqual([noSize.size, O.pieceCap(noSize), O.piecesHelp(noSize, 99)], [null, 99, null]);
+  const big = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'M', available_pieces: 12 }] }]), 'https:');
+  const m12 = O.chosenModel(vR({}), big);
+  assert.equal(O.piecesHelp(m12, 11), null);
+  assert.deepEqual(O.piecesHelp(m12, 12), { id: 'form.piecesCapSize', vars: { count: { text: '12', ltr: true } } });
+  assert.deepEqual(O.validate(vR({ pieces: '13' }), big).pieces, { id: 'form.piecesCapSize', vars: { count: { text: '12', ltr: true } } });
+  assert.equal(O.validate(vR({ pieces: '6' }), R).pieces.id, 'form.piecesCapSize', 'M has 5');
+  assert.equal(O.fillText(STRINGS.ar['form.piecesCapSize'], { count: '12' }), 'أقصى عدد متاح من هذا المقاس: 12');
+  // The chosen-model object is a copy: the page's document keeps the model as listed.
+  assert.equal(O.findModel(R, 'rm1').available_pieces, null);
+});
+
+test('TICKET-088 R2: the desired date of a ready-made model may be today (OQ-246); made to measure keeps its minimum', () => {
+  assert.equal(O.minDesiredDate(R, O.chosenModel(vR({}), R)), '2026-12-12');
+  assert.equal(O.minDesiredDate(R, O.findModel(R, 'm1')), '2026-12-26');
+  assert.equal(O.minDesiredDate(R, null), '2026-12-26', 'an Instagram link or no model');
+  assert.deepEqual(O.validate(vR({ date: '2026-12-12' }), R), {});
+  assert.deepEqual(O.validate(vR({ chosen: 'm1', size: null, pieces: '1', date: '2026-12-12' }), R).date,
+    { id: 'err.dateEarly', vars: { date: { text: '26/12/2026', ltr: true } } });
+  assert.deepEqual(O.validate(vR({ date: '2026-12-11' }), R).date, { id: 'err.dateEarly', vars: { date: { text: '12/12/2026', ltr: true } } });
+  // Without the ready-made date (absent from the answer) the made-to-measure minimum applies.
+  const noKey = O.sanitizeDoc(raw55([RM1], { min_desired_date: '2026-12-26' }), 'https:');
+  assert.equal(O.minDesiredDate(noKey, O.chosenModel(vR({}), noKey)), '2026-12-26');
+  const e = O.refusalErrors(O.outcome(400, { error: 'desired_date_too_early' }), vR({ date: '2026-12-10' }), R, false);
+  assert.equal(e.date.vars.date.text, '12/12/2026', 'the refusal names the ready-made minimum');
+});
+
+test('TICKET-088 R4: a FREE-only model has its size preselected; FREE is translated, other codes stay Latin', () => {
+  const rm2 = O.findModel(R, 'rm2');
+  assert.equal(O.sizeChoice(rm2, null), 'FREE');
+  assert.equal(O.sizeChoice(O.findModel(R, 'rm1'), null), null, 'several sizes: she chooses');
+  assert.equal(O.sizeChoice(O.findModel(R, 'rm1'), 'XL'), null, 'a sold-out size is never kept');
+  assert.equal(O.sizeChoice(O.findModel(R, 'rm1'), 'L'), 'L');
+  assert.equal(O.sizeChoice(O.findModel(R, 'm1'), 'M'), null, 'made to measure: no size');
+  const single = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'M', available_pieces: 3 }] }]), 'https:');
+  assert.equal(O.sizeChoice(single.models[0], null), null, 'only FREE is preselected (design S-29.R4)');
+  assert.deepEqual(O.validate(vR({ chosen: 'rm2', size: 'FREE', pieces: '99' }), R), {}, '1 to 99 pieces');
+  assert.equal(O.pieceCap(O.chosenModel(vR({ chosen: 'rm2', size: 'FREE' }), R)), 99);
+  assert.deepEqual(['ar', 'en'].map((l) => O.sizeText(STRINGS, l, 'FREE')), ['مقاس واحد', 'Free size']);
+  assert.deepEqual(['ar', 'en'].map((l) => O.sizeText(STRINGS, l, 'XXL')), ['XXL', 'XXL']);
+});
+
+test('TICKET-088 R5: no size, a sold-out or unknown size: err.sizeRequired; measurements never checked or sent', () => {
+  for (const size of [null, 'XL', 'XS', '']) assert.deepEqual(O.validate(vR({ size }), R).size, { id: 'err.sizeRequired' }, String(size));
+  assert.equal(O.validate(vR({ size: null, chosen: 'm1' }), R).size, undefined, 'made to measure');
+  assert.equal(O.validate(vR({ size: null, kind: 'insta', insta: 'https://www.instagram.com/p/C7def/' }), R).size, undefined);
+  // What she typed in the (hidden) measurements section stays out of the checks and the payload.
+  const typed = vR({ measMode: 'ENTERED', meas: { full_height: '', bust_width: '999' } });
+  assert.deepEqual(O.validate(typed, R), {});
+  const p = O.buildPayload(typed, R);
+  assert.deepEqual(p, {
+    handle: 'alnoor.abayas', customer_name: 'Sara', phone: '+97336990011', model_code: 'rm1', size_code: 'M',
+    measurement_mode: 'SHOP', no_pieces: 2, contact_preference: 'WHATSAPP', language: 'ar',
+  });
+  assert.notEqual(O.fingerprint(p), O.fingerprint(O.buildPayload(vR({ size: 'S' }), R)), 'another size is another request');
+  // The server's size_required (a page older than the model) re-reads and marks the size fieldset.
+  const o = O.outcome(422, { error: 'size_required' });
+  assert.deepEqual(o, { kind: 'field', field: 'size', error: 'err.sizeRequired', refresh: true });
+  assert.deepEqual(O.refusalErrors(o, vR({ size: null }), R, true), { size: { id: 'err.sizeRequired' } });
+  assert.deepEqual(O.refusalErrors(o, vR({ size: null }), R, false), { size: { id: 'err.sizeRequired' } });
+  assert.ok(O.FIELD_ORDER.indexOf('size') < O.FIELD_ORDER.indexOf('pieces'));
+  assert.equal(O.fillText(STRINGS.en['err.sizeRequired'], {}), 'Please choose your size.');
+});
+
+test('TICKET-088 R6: 409 for a size with a count: pieces lowered, send.sizeStockShort with the size', () => {
+  const sentOf = (patch) => { const v = vR(patch); return O.confirmSnapshot(v, O.buildPayload(v, R), R); };
+  const sent = sentOf({ pieces: '4' });
+  assert.equal(sent.size, 'M');
+  const s = O.stockRefusal(R, 'rm1', 4, 3, 'M');
+  assert.deepEqual([s.action, s.count], ['short', 3]);
+  assert.deepEqual(O.findModel(s.doc, 'rm1').sizes.map((x) => x.available_pieces), [2, 3, 1, 0], 'only M changed');
+  assert.deepEqual(O.findModel(R, 'rm1').sizes.map((x) => x.available_pieces), [2, 5, 1, 0], 'the page document itself unchanged');
+  const out = O.stockOutcome({ kind: 'pick', chosen: 'rm1', size: 'M', pieces: 4 }, sent, R, 3);
+  assert.deepEqual([out.chosen, out.size, out.pieces, out.stock, out.sizeNote, out.alert],
+    ['rm1', 'M', 3, { id: 'send.sizeStockShort', count: 3, size: 'M' }, null, null]);
+  assert.equal(O.orderTotal(O.chosenModel(out, out.doc), out.pieces).total, '66.000' + NBSP + 'BHD', 'S-29.R6 total');
+  assert.equal(O.fillText(STRINGS.ar['send.sizeStockShort'], { size: 'M', count: '3' }),
+    'بقي من المقاس M 3 فقط، فعدّلنا عدد القطع إلى 3. راجعي الإجمالي ثم أرسلي الطلب مرة أخرى.');
+  // No count: the re-read document decides from the size's own number.
+  const reread = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'M', available_pieces: 2 }, { size_code: 'S', available_pieces: 9 }] }]), 'https:');
+  assert.deepEqual([O.stockRefusal(reread, 'rm1', 4, null, 'M').action, O.stockRefusal(reread, 'rm1', 4, null, 'M').count], ['short', 2]);
+  assert.equal(O.stockRefusal(reread, 'rm1', 2, null, 'M').action, 'retry', 'the pieces fit again');
+  // She moved to another model while sending: only rm1 M changes, her choice stays.
+  const moved = O.stockOutcome({ kind: 'pick', chosen: 'rm2', size: 'FREE', pieces: 4 }, sent, R, 3);
+  assert.deepEqual([moved.chosen, moved.size, moved.pieces, moved.stock], ['rm2', 'FREE', 4, { id: 'send.stockChangedChoice', count: null }]);
+});
+
+test('TICKET-088 R7: 409 with 0: the size turns sold out and the choice is cleared; every size at 0: the friendly note', () => {
+  const sentOf = (patch) => { const v = vR(patch); return O.confirmSnapshot(v, O.buildPayload(v, R), R); };
+  const sent = sentOf({ size: 'L', pieces: '1' });
+  const out = O.stockOutcome({ kind: 'pick', chosen: 'rm1', size: 'L', pieces: 1 }, sent, R, 0);
+  assert.deepEqual([out.chosen, out.size, out.stock, out.alert, out.sizeNote],
+    ['rm1', null, null, null, { id: 'send.sizeSoldOut', size: 'L' }]);
+  assert.deepEqual(O.findModel(out.doc, 'rm1').sizes.map((x) => [x.size_code, x.available_pieces]), [['S', 2], ['M', 5], ['L', 0], ['XL', 0]]);
+  assert.equal(O.sizeHint(O.findModel(out.doc, 'rm1').sizes[2]).id, 'size.chipSoldOut');
+  assert.deepEqual(O.validate({ ...vR({ size: out.size }), pieces: '1' }, out.doc).size, { id: 'err.sizeRequired' }, 'she chooses again');
+  // The last size with pieces: the model leaves the grid exactly as a sold-out made-to-measure model.
+  const last = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'M', available_pieces: 1 }, { size_code: 'L', available_pieces: 0 }] }, M1R]), 'https:');
+  const gone = O.stockOutcome({ kind: 'pick', chosen: 'rm1', size: 'M', pieces: 1 }, { code: 'rm1', size: 'M', pieces: 1 }, last, 0);
+  assert.deepEqual([gone.chosen, gone.size, gone.alert, gone.sizeNote, gone.doc.models.map((m) => m.code)], [null, null, { gone: true }, null, ['m1']]);
+  // FREE-only sold out: the whole model.
+  assert.equal(O.stockRefusal(R, 'rm2', 1, 0, 'FREE').action, 'soldOut');
+  // Re-read without a count: a size gone from the entry counts as sold out.
+  const noL = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'S', available_pieces: 2 }] }]), 'https:');
+  assert.equal(O.stockRefusal(noL, 'rm1', 1, null, 'L').action, 'sizeSoldOut');
+  assert.equal(O.fillText(STRINGS.en['send.sizeSoldOut'], { size: 'L' }),
+    'Size L has just sold out. What you typed is kept; choose another size, then send.');
+});
+
+test('TICKET-088: 422 size_not_offered re-reads the page; the stopped size leaves the chips and the choice', () => {
+  assert.deepEqual(O.outcome(422, { error: 'size_not_offered' }), { kind: 'size' });
+  assert.deepEqual(O.outcome(422, { error: 'other' }), { kind: 'alert', alert: 'send.server', retry: true });
+  const sent = { code: 'rm1', size: 'L', pieces: 1 };
+  const form = { kind: 'pick', chosen: 'rm1', size: 'L' };
+  const noL = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'S', available_pieces: 2 }, { size_code: 'M', available_pieces: 5 }] }, M1R]), 'https:');
+  assert.deepEqual(O.sizeRefusal(form, sent, noL), { alert: null, sizeNote: { id: 'send.sizeUnavailable', size: 'L' } });
+  assert.deepEqual(O.afterRefresh(form, noL), { kind: 'pick', chosen: 'rm1', size: null, branchId: null, lostModel: false });
+  const noModel = O.sanitizeDoc(rawR([M1R]), 'https:');
+  assert.deepEqual(O.sizeRefusal(form, sent, noModel), { alert: { gone: true }, sizeNote: null });
+  const server = { alert: { alert: 'send.server', retry: true }, sizeNote: null };
+  assert.deepEqual(O.sizeRefusal(form, sent, R), server, 'offered again on the re-read');
+  assert.deepEqual(O.sizeRefusal({ kind: 'pick', chosen: 'm1', size: null }, sent, noL), server, 'she chose another model while sending');
+  const src = read('assets/js/order.js');
+  assert.match(src, /if \(o\.kind === 'size'\) return sizeRefused\(sent\);/);
+  assert.match(fnBody(src, 'sizeRefused'), /const r = await fetchDoc\(true\);[\s\S]*const s = sizeRefusal\(form, sent, st\.doc\);[\s\S]*refreshForm\(false\);/);
+});
+
+test('TICKET-088 R8: confirmation and WhatsApp text name the size (wa.modelSize, wa.modelSizePieces)', () => {
+  const v = vR({});
+  const c = O.confirmSnapshot(v, O.buildPayload(v, R), R);
+  assert.deepEqual([c.code, c.name, c.size, c.pieces, c.total], ['rm1', 'عباية جاهزة سوداء', 'M', 2, '44.000' + NBSP + 'BHD']);
+  assert.equal(O.whatsappTemplate(O.confirmWhatsApp(c)), 'wa.modelSizePieces');
+  assert.equal(O.whatsappText(STRINGS, 'ar', O.confirmWhatsApp(c)),
+    'مرحباً، أرسلت طلباً من صفحتكم على دارجينا للموديل rm1 عباية جاهزة سوداء، المقاس M، عدد القطع 2، الإجمالي 44.000' + NBSP + 'BHD. الاسم: Sara.');
+  const one = O.confirmSnapshot(vR({ pieces: '1' }), O.buildPayload(vR({ pieces: '1' }), R), R);
+  assert.equal(O.whatsappTemplate(O.confirmWhatsApp(one)), 'wa.modelSize');
+  assert.equal(O.whatsappText(STRINGS, 'en', O.confirmWhatsApp(one)),
+    'Hello, I sent a request from your Darjina page for the model rm1 عباية جاهزة سوداء, size M. Name: Sara.');
+  const free = vR({ chosen: 'rm2', size: 'FREE', pieces: '1' });
+  const cf = O.confirmSnapshot(free, O.buildPayload(free, R), R);
+  assert.match(O.whatsappText(STRINGS, 'ar', O.confirmWhatsApp(cf)), /، المقاس مقاس واحد\. /);
+  assert.match(O.whatsappText(STRINGS, 'en', O.confirmWhatsApp(cf)), /, size Free size\. /);
+  assert.equal(O.fillText(STRINGS.ar['confirm.summarySize'], { size: 'M' }), 'المقاس: M');
+  // A made-to-measure confirmation keeps its templates (no size key at all).
+  assert.equal(O.whatsappTemplate({ kind: 'model', pieces: 2, total: '1', size: null }), 'wa.modelPieces');
+});
+
+test('TICKET-088: every new page text exists in Arabic and English with its placeholders', () => {
+  const holders = { 'size.chipLeftFew': ['{count}'], 'size.chipSoldOutLabel': ['{size}'], 'size.pictureAlt': ['{size}'],
+    'size.cardSizes': ['{sizes}'], 'form.piecesCapSize': ['{count}'], 'send.sizeStockShort': ['{size}', '{count}'],
+    'send.sizeSoldOut': ['{size}'], 'send.sizeUnavailable': ['{size}'], 'confirm.summarySize': ['{size}'],
+    'wa.modelSize': ['{code}', '{name}', '{size}', '{customerName}'],
+    'wa.modelSizePieces': ['{code}', '{name}', '{size}', '{pieces}', '{total}', '{customerName}'] };
+  const ids = ['size.title', 'size.intro', 'size.free', 'size.chipSoldOut', 'size.chipLeft1', 'size.chipLeft2', 'size.pictureEmpty',
+    'size.readyTag', 'err.sizeRequired'].concat(Object.keys(holders));
+  assert.equal(ids.length, 20, 'the 20 web ids of ready-made-web-push.json');
+  for (const id of ids) {
+    for (const lang of ['ar', 'en']) {
+      assert.equal(typeof STRINGS[lang][id], 'string', `${lang} ${id}`);
+      for (const h of holders[id] || []) assert.ok(STRINGS[lang][id].includes(h), `${lang} ${id} has ${h}`);
+    }
+  }
+});
+
+test('TICKET-088: page wiring: size fieldset after the model, abaya picture with the badge, size on the confirmation', () => {
+  const page = read('o/index.html');
+  const at = (s) => page.indexOf(s);
+  assert.ok(at('id="f-model"') < at('id="f-size"') && at('id="f-size"') < at('id="f-branch"') && at('id="f-size"') < at('id="f-meas"'));
+  assert.match(page, /<fieldset class="o-f o-set o-size" data-field="size" id="f-size" aria-describedby="f-size-err" hidden>\s*<legend class="o-lab" data-s="size.title">المقاس<\/legend>/);
+  assert.match(page, /<div class="o-szs" id="f-size-list"><\/div>\s*<p class="o-er" id="f-size-err" hidden><\/p>\s*<div id="f-size-note" hidden><\/div>/);
+  assert.match(page, /<div class="o-szpic" id="f-size-pic" aria-hidden="true"><svg class="o-szpic-svg" aria-hidden="true" focusable="false" [^>]*viewBox="0 0 360 480"/);
+  assert.match(page, /<span class="o-szb o-szb--empty" id="f-size-badge"><\/span><\/div>\s*<p class="o-hl" id="f-size-empty" data-s="size.pictureEmpty">/);
+  assert.equal((page.match(/id="garment"/g) || []).length, 1, 'no duplicate id from the second picture');
+  assert.match(page, /<p id="o-sum-model"><\/p><p id="o-sum-size" hidden><\/p><p id="o-sum-pieces">/);
+  const svg = read('assets/img/abaya-size.svg');
+  const design = join(ROOT, '..', 'docs', 'design', 'assets', 'abaya-size.svg');
+  if (existsSync(design)) assert.equal(svg, readFileSync(design, 'utf8'), 'a copy of the design asset');
+  const css = read('assets/css/order.css');
+  // Badge centred on (142, 284) of the 360 x 480 viewBox, physical (the drawing never mirrors).
+  assert.match(css, /\.o-szb \{\s+position: absolute; left: 39\.444%; top: 59\.167%; transform: translate\(-50%, -50%\);/);
+  assert.match(css, /\.o-szpic \{[^}]*direction: ltr;/);
+  assert.match(css, /\.o-szc\.is-out b \{ text-decoration: line-through; \}/);
+  const src = read('assets/js/order.js');
+  const rs = fnBody(src, 'renderSize');
+  assert.match(rs, /\$\('f-size'\)\.hidden = !ready;\s+\$\('f-meas'\)\.hidden = ready;/, 'the size fieldset replaces the measurements');
+  assert.match(fnBody(src, 'sizeChip'), /disabled: out, 'aria-disabled': out \? 'true' : null/);
+  assert.match(fnBody(src, 'renderDateHelp'), /const min = minDesiredDate\(st\.doc, chosenModel\(st, st\.doc\)\);/);
+  // The notes name the size: send.sizeStockShort above the button, send.sizeSoldOut / sizeUnavailable at the fieldset.
+  assert.match(fnBody(src, 'renderPieces'), /size: s\.size \? sizeVar\(s\.size\) : null/);
+  assert.match(rs, /frag\(n\.id, \{ size: sizeVar\(n\.size\) \}\)/);
+});
+
+test('TICKET-088 review fixes: refusals never point at a field the page does not show; no raw {total}', () => {
+  // size_required while the page's (stale) document lists the model as made to measure and the re-read
+  // failed: no size error on a hidden fieldset; nothing left to mark, so the page shows send.server.
+  const o = O.outcome(422, { error: 'size_required' });
+  assert.deepEqual(O.refusalErrors(o, vR({ chosen: 'm1', size: null, pieces: '1' }), R, false), {});
+  assert.deepEqual(O.refusalErrors(o, vR({ size: null }), R, false), { size: { id: 'err.sizeRequired' } }, 'shown for a ready-made model');
+  // size_not_offered and the re-read lists the model as made to measure: send.server, not a hidden size note.
+  const asMtm = O.sanitizeDoc(rawR([{ ...RM1, kind: 'MADE_TO_MEASURE', sizes: [] }]), 'https:');
+  assert.deepEqual(O.sizeRefusal({ kind: 'pick', chosen: 'rm1', size: 'M' }, { code: 'rm1', size: 'M', pieces: 1 }, asMtm),
+    { alert: { alert: 'send.server', retry: true }, sizeNote: null });
+  // A sized order of 2 or more without a total (a priceless entry, never listed by the server).
+  assert.equal(O.whatsappTemplate({ kind: 'model', size: 'M', pieces: 2, total: null }), 'wa.modelPiecesNoTotal');
+  assert.equal(O.whatsappTemplate({ kind: 'model', size: 'M', pieces: 1, total: null }), 'wa.modelSize');
+  assert.doesNotMatch(O.whatsappText(STRINGS, 'ar', { kind: 'model', code: 'rm1', name: 'n', size: 'M', pieces: 2, total: null, customerName: 'S' }), /\{\w+\}/);
+});
+
 
 // ------------------------------------------------------------------------------------------------
 // Static checks

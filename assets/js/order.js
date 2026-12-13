@@ -8,6 +8,14 @@
    stepper capped by the model's stock with «only N left» for 1 to 5, the 409 stock refusal (pieces
    lowered, or the model sold out and removed) and one friendly note for a model link that cannot be
    ordered. A batch 11 function (no available_pieces, a generic error for stock) keeps working.
+   TICKET-088 (ADR-0048 sections 5, 8, 10; BR-221, BR-222, BR-229; design ready-made-sizes.md section 8,
+   S-29.R1 to R8): a READY_MADE model is ordered in one of its sizes: «جاهزة» and the sizes still
+   available on its card, a size fieldset instead of the measurements section (sold-out sizes shown
+   struck and not selectable, «آخر …» for 1 to 5, a FREE-only model preselected, the abaya picture with
+   the size), the pieces capped by the chosen size, the desired date from the ready-made minimum, the
+   per-size refusals (409 with a count, size_required, size_not_offered) and the size on the confirmation
+   and in the WhatsApp text. An answer without `kind` / `sizes` (function before TICKET-085): every
+   model is made to measure and the page is unchanged.
 
    One static page for every shop: reads ?h=<handle>&m=<code> (404.html forwards the path links
    /o/<handle>[/<code>] here), restores the clean path, loads the shop's public document from the Edge
@@ -64,6 +72,11 @@
   const PHONE_E164 = /^\+[1-9][0-9]{7,14}$/;
   const COUNTRY_CODE = /^\+[1-9][0-9]{0,2}$/;
   const NBSP = String.fromCharCode(0xa0);
+  /** ADR-0048: the model kind sold by size, and the form of a size code (the server's `sizes.ts`; SQL
+   * decides which codes exist). FREE is the one size with a translated name (`size.free`). */
+  const READY_MADE = 'READY_MADE';
+  const SIZE_CODE = /^[0-9A-Z]{1,4}$/;
+  const FREE_SIZE = 'FREE';
 
   /** A regex character class from code points and [from, to] ranges (no invisible characters in this source). */
   function charClass(points) {
@@ -287,12 +300,50 @@
   }
 
   /** The line under the pieces stepper for the chosen model and [pieces]: «only N left» from the start
-   * for 1 to 5 available, `form.piecesCap` once the cap is reached for 6 to 98 available, else null. */
+   * for 1 to 5 available, the cap text once the cap is reached for 6 to 98 available, else null. */
   function piecesHelp(m, pieces) {
     const left = stockLeft(m);
     if (left) return left;
     const cap = pieceCap(m);
-    return cap < 99 && pieces >= cap ? { id: 'form.piecesCap', vars: { count: { text: String(cap), ltr: true } } } : null;
+    return cap < 99 && pieces >= cap ? capText(m, cap) : null;
+  }
+  /** `form.piecesCap`, or `form.piecesCapSize` for a ready-made model in its chosen size (chosenModel). */
+  function capText(m, cap) {
+    return { id: m && m.size ? 'form.piecesCapSize' : 'form.piecesCap', vars: { count: { text: String(cap), ltr: true } } };
+  }
+
+  /** The second line of a size chip (OQ-254, OQ-257): `size.chipSoldOut` at 0, «آخر …» for 1 to 5,
+   * else null (6 or more, unlimited). {id, vars}. */
+  function sizeHint(s) {
+    const n = s ? s.available_pieces : null;
+    if (n === 0) return { id: 'size.chipSoldOut' };
+    if (n === 1) return { id: 'size.chipLeft1' };
+    if (n === 2) return { id: 'size.chipLeft2' };
+    return Number.isInteger(n) && n <= 5 ? { id: 'size.chipLeftFew', vars: { count: { text: String(n), ltr: true } } } : null;
+  }
+
+  /** The offered sizes of a ready-made model that still have pieces (card line, choices), in order. */
+  function openSizes(m) {
+    return m && m.kind === READY_MADE ? m.sizes.filter(function (s) { return s.available_pieces !== 0; }) : [];
+  }
+
+  /** The size the form may keep for [m]: [size] while it is offered with pieces; else FREE when it is
+   * the model's only size (preselected, S-29.R4); else null (also for a made-to-measure model). */
+  function sizeChoice(m, size) {
+    const open = openSizes(m);
+    if (size && open.some(function (s) { return s.size_code === size; })) return size;
+    return m && m.sizes.length === 1 && open.length === 1 && open[0].size_code === FREE_SIZE ? FREE_SIZE : null;
+  }
+
+  /** A size as words in [lang]: FREE translated (`size.free`), any other code as it is (Latin). */
+  function sizeText(strings, lang, code) {
+    return code === FREE_SIZE ? text(strings, lang, 'size.free') : code;
+  }
+
+  /** The earliest desired date for the chosen model [m]: today for a ready-made model (OQ-246;
+   * `min_desired_date_ready_made`, the made-to-measure date when absent), else `min_desired_date`. */
+  function minDesiredDate(doc, m) {
+    return (m && m.kind === READY_MADE && doc.min_desired_date_ready_made) || doc.min_desired_date;
   }
 
   /** The total line (form.total + form.totalCalc) for a priced model and 2 to cap pieces, else null:
@@ -483,6 +534,10 @@
     if (info.kind === 'openLimit') return 'wa.openLimit';
     const many = info.pieces > 1;
     if (info.kind === 'insta') return many ? 'wa.instagramPieces' : 'wa.instagram';
+    // TICKET-088 (S-29.R8): a ready-made model names its size (every listed model has a price, BR-116;
+    // without a total, 2 or more pieces fall back to wa.modelPiecesNoTotal, never a raw {total}).
+    if (info.size && !many) return 'wa.modelSize';
+    if (info.size && info.total) return 'wa.modelSizePieces';
     if (!many) return 'wa.model';
     return info.total ? 'wa.modelPieces' : 'wa.modelPiecesNoTotal';
   }
@@ -491,17 +546,18 @@
   function confirmWhatsApp(c) {
     return {
       kind: c.kind === 'pick' ? 'model' : 'insta', code: c.code, name: c.name, url: c.url, customerName: c.customerName,
-      pieces: c.pieces, total: c.total,
+      pieces: c.pieces, total: c.total, size: c.size || null,
     };
   }
 
-  /** The WhatsApp message (copy wa.*) in [lang]: kind `model` {code, name, pieces, total}, `insta`
-   * {url, pieces} or `openLimit`; always with the customer's own name (she sends it herself); the
-   * template as whatsappTemplate picks it. */
+  /** The WhatsApp message (copy wa.*) in [lang]: kind `model` {code, name, size, pieces, total},
+   * `insta` {url, pieces} or `openLimit`; always with the customer's own name (she sends it herself);
+   * the template as whatsappTemplate picks it. */
   function whatsappText(strings, lang, info) {
     return fillText(text(strings, lang, whatsappTemplate(info)), {
       code: info.code, name: info.name, url: info.url, customerName: info.customerName,
       pieces: info.pieces == null ? null : String(info.pieces), total: info.total,
+      size: info.size ? sizeText(strings, lang, info.size) : null,
     });
   }
 
@@ -534,9 +590,25 @@
     const b = body || {};
     const shop = b.shop || {};
     const phone = str(shop.phone);
+    const pieces = function (v) {
+      return Number.isInteger(v) && v >= 0 ? Math.min(99, v) : null;
+    };
     const model = function (m) {
       m = m || {};
       const ig = str(m.instagram_url);
+      // ADR-0048 section 8: READY_MADE, anything else (also no key: a function before TICKET-085) is made
+      // to measure without sizes. A ready-made model's stock is per size, so its model-level number is
+      // not used on the page (chosenModel puts the chosen size's there).
+      const ready = m.kind === READY_MADE;
+      const sizes = [];
+      if (ready) {
+        arr(m.sizes).forEach(function (s) {
+          const code = s && typeof s.size_code === 'string' && SIZE_CODE.test(s.size_code) ? s.size_code : null;
+          if (code && !sizes.some(function (x) { return x.size_code === code; })) {
+            sizes.push({ size_code: code, available_pieces: pieces(s.available_pieces) });
+          }
+        });
+      }
       return {
         code: normCode(str(m.code) || ''),
         name: str(m.name) || '',
@@ -546,15 +618,21 @@
         minor_units: Number.isInteger(m.minor_units) ? m.minor_units : null,
         // ADR-0038 section 4: an integer 0..99 (99 = 99 or more) for a limited model; null (unlimited)
         // for anything else, also when the key is absent (batch 11 function).
-        available_pieces: Number.isInteger(m.available_pieces) && m.available_pieces >= 0 ? Math.min(99, m.available_pieces) : null,
+        available_pieces: ready ? null : pieces(m.available_pieces),
+        kind: ready ? READY_MADE : 'MADE_TO_MEASURE',
+        sizes: sizes,
         instagram_url: ig && INSTAGRAM.test(ig) ? ig : null,
         photo_urls: arr(m.photo_urls).map(function (u) { return safeUrl(u, pageProtocol); }).filter(Boolean),
       };
     };
     const minDate = str(b.min_desired_date);
+    const minReady = str(b.min_desired_date_ready_made);
     const cc = str(b.phone_country_code);
-    // A sold-out model is never offered (the server lists none; BR-122).
-    const models = arr(b.models).map(model).filter(function (m) { return m.code !== '' && m.available_pieces !== 0; });
+    // A sold-out model is never offered (the server lists none; BR-122), nor a ready-made model without
+    // a size that has pieces (S-29.R1).
+    const models = arr(b.models).map(model).filter(function (m) {
+      return m.code !== '' && m.available_pieces !== 0 && (m.kind !== READY_MADE || openSizes(m).length > 0);
+    });
     const asked = b.model && typeof b.model === 'object' ? normCode(str(b.model.code) || '') : '';
     return {
       handle: normHandle(str(b.handle) || ''),
@@ -565,6 +643,7 @@
       },
       phone_country_code: cc && COUNTRY_CODE.test(cc) ? cc : null,
       min_desired_date: minDate && DATE.test(minDate) ? minDate : null,
+      min_desired_date_ready_made: minReady && DATE.test(minReady) ? minReady : null,
       branches: arr(b.branches).filter(function (x) { return x && typeof x.id === 'string' && UUID.test(x.id); })
         .map(function (x) { return { id: x.id, name: str(x.name) || '', location: str(x.location) }; }),
       models: models,
@@ -586,9 +665,15 @@
     return v.kind === 'pick' || v.kind === 'insta' ? v.kind : null;
   }
 
-  /** The catalogue model the form names ([v]: {kind, chosen}), null for a link or nothing chosen. */
+  /** The catalogue model the form names ([v]: {kind, chosen, size}), null for a link or nothing chosen.
+   * A ready-made model comes as ordered in the chosen size: `size` (null before a size is chosen) and
+   * that size's `available_pieces` (null = unlimited, also before a size is chosen), so the pieces cap,
+   * «only N left» and the total follow the size (S-29.R3). */
   function chosenModel(v, doc) {
-    return modelKind(v, doc) === 'pick' ? findModel(doc, v.chosen) : null;
+    const m = modelKind(v, doc) === 'pick' ? findModel(doc, v.chosen) : null;
+    if (!m || m.kind !== READY_MADE) return m;
+    const s = m.sizes.find(function (x) { return x.size_code === v.size; });
+    return Object.assign({}, m, { size: s ? s.size_code : null, available_pieces: s ? s.available_pieces : null });
   }
 
   /**
@@ -605,8 +690,12 @@
     else if (normalizePhone(v.phone, v.cc) === null) e.phone = { id: 'err.phoneInvalid' };
     const models = doc.models || [];
     const kind = modelKind(v, doc);
+    const chosen = chosenModel(v, doc);
+    const ready = !!chosen && chosen.kind === READY_MADE;
     if (kind === 'pick') {
-      if (!findModel(doc, v.chosen)) e.model = { id: 'err.modelRequired' };
+      if (!chosen) e.model = { id: 'err.modelRequired' };
+      // BR-221: a ready-made model needs one of its sizes that still has pieces (S-29.R5).
+      else if (ready && (!v.size || sizeChoice(chosen, v.size) !== v.size)) e.size = { id: 'err.sizeRequired' };
     } else if (kind === 'insta') {
       const url = instagramUrl(v.insta);
       if (url === null) e.insta = { id: 'err.instagramInvalid' };
@@ -620,7 +709,8 @@
     if (branches.length > 1 && !branches.some(function (b) { return b.id === v.branchId; })) {
       e.branch = { id: 'err.branchRequired' };
     }
-    if (v.measMode === 'ENTERED') {
+    // A ready-made model has no measurements section (BR-221): what she typed there is not checked.
+    if (v.measMode === 'ENTERED' && !ready) {
       MEAS_KEYS.forEach(function (k) {
         const n = parseMeasure(v.meas && v.meas[k]);
         if (n === null && k === 'full_height') e['meas.' + k] = { id: 'err.measFullHeight' };
@@ -628,29 +718,32 @@
       });
     }
     const pieces = parsePieces(v.pieces);
-    const cap = pieceCap(chosenModel(v, doc));
+    const cap = pieceCap(chosen);
     if (!(pieces >= 1)) e.pieces = { id: 'err.pieces' };
-    // ADR-0038 section 4: never more pieces than the chosen model has left (the stepper stops there).
-    else if (pieces > cap) e.pieces = { id: 'form.piecesCap', vars: { count: { text: String(cap), ltr: true } } };
+    // ADR-0038 section 4: never more pieces than the chosen model (or size) has left (the stepper stops there).
+    else if (pieces > cap) e.pieces = capText(chosen, cap);
     if (charLength(trimText(v.notes)) > 500) e.notes = { id: 'err.notesLong' };
-    if (v.date && (!DATE.test(v.date) || (doc.min_desired_date && v.date < doc.min_desired_date))) e.date = dateEarly(doc);
+    const min = minDesiredDate(doc, chosen);
+    if (v.date && (!DATE.test(v.date) || (min && v.date < min))) e.date = dateEarly(min);
     return e;
   }
-  function dateEarly(doc) {
-    return { id: 'err.dateEarly', vars: { date: { text: formatDate(doc.min_desired_date), ltr: true } } };
+  function dateEarly(min) {
+    return { id: 'err.dateEarly', vars: { date: { text: formatDate(min), ltr: true } } };
   }
 
   /** What of the form stays with a new document (W8): the chosen model and the branch only while still
    * offered; with no model left, only the Instagram link field remains (ADR-0037). [form]: {kind,
-   * chosen, branchId}. lostModel: the chosen model is gone (the page shows the unavailable note). */
+   * chosen, size, branchId}; the size only while still offered with pieces (sizeChoice). lostModel: the
+   * chosen model is gone (the page shows the unavailable note). */
   function afterRefresh(form, doc) {
     const models = doc.models || [];
-    const kept = !!findModel(doc, form.chosen);
+    const m = findModel(doc, form.chosen);
     return {
       kind: models.length === 0 ? 'insta' : form.kind,
-      chosen: kept ? form.chosen : null,
+      chosen: m ? form.chosen : null,
+      size: sizeChoice(m, form.size),
       branchId: form.branchId && (doc.branches || []).some(function (b) { return b.id === form.branchId; }) ? form.branchId : null,
-      lostModel: !!form.chosen && !kept,
+      lostModel: !!form.chosen && !m,
     };
   }
 
@@ -660,8 +753,13 @@
    * needs 2 or more branches). Empty: the new document already answers the refusal. */
   function refusalErrors(o, v, doc, fresh) {
     const e = validate(v, doc);
-    if (o.kind === 'field' && !fresh && !e[o.field] && (o.field !== 'branch' || (doc.branches || []).length > 1)) {
-      e[o.field] = o.field === 'date' ? dateEarly(doc) : { id: o.error };
+    const chosen = chosenModel(v, doc);
+    // The field must be on the page: the branch question needs 2 or more branches, the size question a
+    // ready-made model in this document (else nothing to mark: send.server with Retry).
+    const shown = o.field === 'branch' ? (doc.branches || []).length > 1
+      : o.field === 'size' ? !!chosen && chosen.kind === READY_MADE : true;
+    if (o.kind === 'field' && !fresh && !e[o.field] && shown) {
+      e[o.field] = o.field === 'date' ? dateEarly(minDesiredDate(doc, chosen)) : { id: o.error };
     }
     return e;
   }
@@ -675,10 +773,14 @@
       phone: normalizePhone(v.phone, v.cc),
     };
     const kind = modelKind(v, doc);
+    const chosen = chosenModel(v, doc);
+    const ready = !!chosen && chosen.kind === READY_MADE;
     if (kind === 'pick') p.model_code = v.chosen;
+    // ADR-0048 section 5: a ready-made order names its size and comes in SHOP mode, no measurements.
+    if (ready) p.size_code = chosen.size;
     if (kind === 'insta') p.instagram_url = instagramUrl(v.insta);
     if ((doc.branches || []).length > 1) p.branch_id = v.branchId;
-    p.measurement_mode = v.measMode === 'LAST' || v.measMode === 'ENTERED' ? v.measMode : 'SHOP';
+    p.measurement_mode = !ready && (v.measMode === 'LAST' || v.measMode === 'ENTERED') ? v.measMode : 'SHOP';
     if (p.measurement_mode === 'ENTERED') {
       const m = {};
       MEAS_KEYS.forEach(function (k) {
@@ -715,7 +817,7 @@
     const branch = branches.find(function (b) { return b.id === payload.branch_id; })
       || (branches.length === 1 ? branches[0] : null);
     const pieces = payload.no_pieces;
-    return {
+    const c = {
       kind: modelKind(v, doc || {}), code: code, name: m ? m.name : null, url: payload.instagram_url || null,
       // TICKET-055 (S-29c.4): the pieces, and the amount the page showed: the price for one piece, the
       // total for more (null for a link or a model without a price).
@@ -723,6 +825,9 @@
       branchName: branch ? branch.name : null, customerName: payload.customer_name, lang: payload.language,
       shopPhone: doc && doc.shop ? doc.shop.phone : null,
     };
+    // TICKET-088 (S-29.R8): the size of a ready-made order (only then the key exists).
+    if (payload.size_code) c.size = payload.size_code;
+    return c;
   }
 
   /** BUG-096: a document re-read that started when [startSends] sends had begun may replace the
@@ -758,25 +863,30 @@
    * (usableStock), else the document's (a model missing from it is sold out). Answers {doc, action}:
    * 'short' {count} (the model capped there, the pieces lowered to it), 'soldOut' {noModels} (the model
    * removed from the grid) or 'retry' (the document allows the pieces again, or no model was sent).
-   * [doc] itself is never changed.
+   * TICKET-088 (BR-222, S-29.R6/R7): with [size] (a ready-made order) the count is the size's: the size
+   * is capped there ('short'), or at 0 marked sold out ('sizeSoldOut'); when no size of the model has a
+   * piece left the model itself is 'soldOut'. [doc] itself is never changed.
    */
-  function stockRefusal(doc, code, pieces, available) {
+  function stockRefusal(doc, code, pieces, available, size) {
     const models = doc.models || [];
     const m = findModel(doc, code);
+    const sized = !!(m && size && m.kind === READY_MADE);
+    const unit = sized ? m.sizes.find(function (s) { return s.size_code === size; }) : m;
     const usable = usableStock(available, pieces);
-    if (!code || (usable === null && m && (m.available_pieces === null || m.available_pieces >= pieces))) {
+    if (!code || (usable === null && unit && (unit.available_pieces === null || unit.available_pieces >= pieces))) {
       return { doc: doc, action: 'retry' };
     }
-    const count = usable !== null ? usable : (m ? m.available_pieces : 0);
-    if (count === 0) {
+    const count = usable !== null ? usable : (unit ? unit.available_pieces : 0);
+    const changed = sized ? Object.assign({}, m, {
+      sizes: m.sizes.map(function (s) { return s.size_code === size ? Object.assign({}, s, { available_pieces: count }) : s; }),
+    }) : Object.assign({}, m, { available_pieces: count });
+    if (count === 0 && !(sized && openSizes(changed).length)) {
       const rest = models.filter(function (x) { return x.code !== code; });
       return { doc: Object.assign({}, doc, { models: rest }), action: 'soldOut', noModels: rest.length === 0 };
     }
     return {
-      doc: Object.assign({}, doc, {
-        models: models.map(function (x) { return x.code === code ? Object.assign({}, x, { available_pieces: count }) : x; }),
-      }),
-      action: 'short', count: count,
+      doc: Object.assign({}, doc, { models: models.map(function (x) { return x.code === code ? changed : x; }) }),
+      action: count === 0 ? 'sizeSoldOut' : 'short', count: count,
     };
   }
 
@@ -793,11 +903,15 @@
    *   model is capped or removed; her choice stays, its pieces clamped to its own cap, and the note says
    *   the model sent first was refused (send.stockChangedChoice), whatever the count;
    * - no model was sent: send.server with Retry.
+   * TICKET-088: [sent].size and [form].size (a ready-made order): the same choice is the same model in
+   * the same size; 'short' shows send.sizeStockShort {size, count} above the button; 'sizeSoldOut'
+   * clears the size and puts send.sizeSoldOut {size} at the size fieldset ([sizeNote]).
    */
   function stockOutcome(form, sent, doc, available) {
-    const s = stockRefusal(doc, sent.code, sent.pieces, available);
-    const out = { doc: s.doc, kind: form.kind, chosen: form.chosen, pieces: form.pieces, stock: null, alert: null };
-    const same = form.kind === 'pick' && form.chosen === sent.code;
+    const s = stockRefusal(doc, sent.code, sent.pieces, available, sent.size);
+    const out = { doc: s.doc, kind: form.kind, chosen: form.chosen, size: form.size || null, pieces: form.pieces,
+      stock: null, sizeNote: null, alert: null };
+    const same = form.kind === 'pick' && form.chosen === sent.code && (!sent.size || form.size === sent.size);
     if (!sent.code || (same && s.action === 'retry')) {
       out.alert = { alert: 'send.server', retry: true };
     } else if (!same) {
@@ -805,15 +919,35 @@
     } else if (s.action === 'soldOut') {
       out.chosen = null;
       out.alert = { gone: true };
+    } else if (s.action === 'sizeSoldOut') {
+      out.sizeNote = { id: 'send.sizeSoldOut', size: sent.size }; // sizeChoice below clears the size
     } else {
       out.pieces = Math.min(sent.pieces, s.count);
-      out.stock = { id: 'send.stockShort', count: s.count };
+      out.stock = sent.size ? { id: 'send.sizeStockShort', count: s.count, size: sent.size } : { id: 'send.stockShort', count: s.count };
     }
     if (!findModel(out.doc, out.chosen)) out.chosen = null;
     if (!out.doc.models.length) out.kind = 'insta';
+    out.size = sizeChoice(findModel(out.doc, out.chosen), out.size);
     const cap = pieceCap(chosenModel(out, out.doc));
     if (Number.isInteger(out.pieces) && out.pieces > cap) out.pieces = cap;
     return out;
+  }
+
+  /**
+   * 422 size_not_offered (ADR-0048 section 8, copy send.sizeUnavailable): the shop stopped the size sent
+   * after the page loaded. [form]: {kind, chosen, size} before the re-read; [doc]: the re-read document.
+   * Answers {alert, sizeNote}: the same choice → the size note (the re-read already removed the chip and
+   * the choice), or the friendly note when the model is no longer listed; a choice made while sending,
+   * or the size offered again → send.server with Retry.
+   */
+  function sizeRefusal(form, sent, doc) {
+    const m = findModel(doc, sent.code);
+    const same = form.kind === 'pick' && form.chosen === sent.code && form.size === sent.size;
+    if (same && !m) return { alert: { gone: true }, sizeNote: null };
+    if (same && m.kind === READY_MADE && sizeChoice(m, sent.size) !== sent.size) {
+      return { alert: null, sizeNote: { id: 'send.sizeUnavailable', size: sent.size } };
+    }
+    return { alert: { alert: 'send.server', retry: true }, sizeNote: null };
   }
 
   /** The friendly note's body (BR-125): pointing to the models below, or to the Instagram link when the
@@ -869,6 +1003,11 @@
       const n = body.available;
       return { kind: 'stock', available: Number.isInteger(n) && n >= 0 ? Math.min(99, n) : null };
     }
+    // ADR-0048 section 8 (TICKET-088): a ready-made model sent without a size (the page's document was
+    // older than the model) re-reads the document and marks the size fieldset; a size the shop stopped
+    // meanwhile re-reads it too (sizeRefusal).
+    if (status === 422 && code === 'size_required') return { kind: 'field', field: 'size', error: 'err.sizeRequired', refresh: true };
+    if (status === 422 && code === 'size_not_offered') return { kind: 'size' };
     if (status === 403 && code === 'bot_check_failed') return { kind: 'alert', alert: 'send.botFailed', retry: true };
     if (status === 429 && code === 'limit_phone_open') return { kind: 'alert', alert: 'send.openLimit', tone: 'sand', wa: true };
     if (status === 429 && (code === 'limit_network' || code === 'limit_shop')) {
@@ -894,7 +1033,7 @@
   }
 
   /** The 10 x first-error order of the form (focus goes to the first). */
-  const FIELD_ORDER = ['name', 'phone', 'model', 'insta', 'branch']
+  const FIELD_ORDER = ['name', 'phone', 'model', 'insta', 'size', 'branch']
     .concat(MEAS_KEYS.map(function (k) { return 'meas.' + k; }), ['pieces', 'notes', 'date']);
 
   // ---------------------------------------------------------------------------------------------
@@ -912,9 +1051,9 @@
 
     const st = {
       lang: 'ar', h: '', m: '', doc: null, view: 'loading',
-      kind: null, chosen: null, note: false,
+      kind: null, chosen: null, size: null, note: false,
       branchId: null, measOpen: false, measMode: 'SHOP', activePoint: null,
-      errors: {}, summary: null, alert: null, stock: null, sending: false, sends: 0, last: null, confirm: null, sheet: null,
+      errors: {}, summary: null, alert: null, stock: null, sizeNote: null, sending: false, sends: 0, last: null, confirm: null, sheet: null,
     };
     let sheetOpener = null;
 
@@ -1064,9 +1203,10 @@
       Object.assign(st, {
         kind: d.models.length > 0 ? 'pick' : 'insta',
         chosen: fromLink ? d.model : null,
+        size: sizeChoice(fromLink ? findModel(d, d.model) : null, null),
         note: fromLink && d.model_unavailable,
         branchId: null, measOpen: false, measMode: 'SHOP', activePoint: null,
-        errors: {}, summary: null, alert: null, stock: null, sending: false, last: null, confirm: null,
+        errors: {}, summary: null, alert: null, stock: null, sizeNote: null, sending: false, last: null, confirm: null,
       });
       $('o-form').reset();
       $('f-pieces').value = '1';
@@ -1075,9 +1215,6 @@
       if (d.phone_country_code && codes.indexOf(d.phone_country_code) < 0) codes.unshift(d.phone_country_code);
       setChildren(cc, codes.map(function (c) { return el('option', { value: c, text: c }); }));
       cc.value = d.phone_country_code || codes[0];
-      const date = $('f-date');
-      if (d.min_desired_date) date.setAttribute('min', d.min_desired_date);
-      else date.removeAttribute('min');
       setSending(false);
     }
     function values() {
@@ -1086,7 +1223,7 @@
       const checked = doc.querySelector('input[name="contact"]:checked');
       return {
         name: $('f-name').value, cc: $('f-cc').value, phone: $('f-phone').value,
-        kind: st.kind, chosen: st.chosen,
+        kind: st.kind, chosen: st.chosen, size: st.size,
         insta: $('f-insta').value, branchId: st.branchId, measMode: st.measMode, meas: meas,
         pieces: $('f-pieces').value, notes: $('f-notes').value, date: $('f-date').value,
         contact: checked ? checked.value : 'WHATSAPP', lang: st.lang,
@@ -1105,6 +1242,7 @@
       renderModels();
       renderKind();
       renderPick();
+      renderSize();
       renderBranchField();
       renderCounter();
       renderDateHelp();
@@ -1165,6 +1303,31 @@
     function leftSpan(spec, chip) {
       return spec ? el('span', { class: chip ? 'o-left o-left--chip' : 'o-left' }, [frag(spec.id, spec.vars)]) : null;
     }
+    /** A size inside a text: a lettered code as an LTR isolate, FREE as words of the page language. */
+    function sizeVar(code) {
+      return code === FREE_SIZE ? t('size.free') : ltr(code);
+    }
+    function sizeNode(code) {
+      return code === FREE_SIZE ? el('span', { text: t('size.free') }) : el('bdi', { dir: 'ltr', text: code });
+    }
+    /** TICKET-088 (S-29.R1): the «جاهزة» tag ([chip]: on the card photo) and «المقاسات: S · M · L» (the
+     * sizes still available, each code its own isolate, the separator outside them); null for a
+     * made-to-measure model. */
+    function readyTag(m, chip) {
+      return m.kind === READY_MADE ? el('span', { class: chip ? 'o-tag o-tag--chip' : 'o-tag', text: t('size.readyTag') }) : null;
+    }
+    function sizesLine(m) {
+      if (m.kind !== READY_MADE) return null;
+      const tpl = t('size.cardSizes');
+      const at = tpl.indexOf('{sizes}');
+      const list = [];
+      openSizes(m).forEach(function (s, i) {
+        if (i) list.push(' · ');
+        list.push(sizeNode(s.size_code));
+      });
+      return el('span', { class: 'o-szl' }, at < 0 ? [tpl].concat(list)
+        : [tpl.slice(0, at)].concat(list, [tpl.slice(at + '{sizes}'.length)]));
+    }
     /** mode: 'button' (opens the details sheet), 'plain' (gallery) or 'thumb' (chosen-model row, no counter). */
     function photoNode(m, index, mode) {
       const n = m.photo_urls.length;
@@ -1188,10 +1351,11 @@
       }
       const nameBtn = el('button', { type: 'button', class: 'o-nm', text: m.name });
       nameBtn.addEventListener('click', function () { openSheet({ type: 'details', code: m.code }, nameBtn); });
-      return el('article', { class: 'o-mc' + (on ? ' is-on' : '') }, [ph, leftSpan(stockLeft(m), true), el('div', { class: 'o-mc-t' }, [
+      return el('article', { class: 'o-mc' + (on ? ' is-on' : '') }, [ph, leftSpan(stockLeft(m), true), readyTag(m, true), el('div', { class: 'o-mc-t' }, [
         el('bdi', { class: 'o-code', dir: 'ltr', text: m.code }),
         nameBtn,
         priceLine(m),
+        sizesLine(m),
         on ? el('span', { class: 'o-chosen' }, [icon('check'), el('span', { text: t('model.chosen') })])
           : el('button', { type: 'button', class: 'btn btn--ghost', text: t('model.choose'), onclick: function () { choose(m.code); } }),
         m.instagram_url ? el('a', { class: 'o-lnk', href: m.instagram_url, target: '_blank', rel: 'noopener noreferrer' },
@@ -1221,7 +1385,8 @@
       if (m) {
         setChildren($('f-pick-panel'), [el('div', { class: 'o-pick' }, [
           photoNode(m, 0, 'thumb'),
-          el('span', { class: 'o-pick-tx' }, [el('bdi', { class: 'o-code', dir: 'ltr', text: m.code }), el('b', { text: m.name }),
+          el('span', { class: 'o-pick-tx' }, [el('bdi', { class: 'o-code', dir: 'ltr', text: m.code }),
+            el('b', {}, [m.name, m.kind === READY_MADE ? ' ' : null, readyTag(m, false)]),
             priceLine(m), leftSpan(stockLeft(m), false)]),
           el('button', { type: 'button', class: 'o-txt', text: t('common.change'), onclick: function () { scrollToNode($('o-models')); } }),
         ])]);
@@ -1230,6 +1395,69 @@
         open.addEventListener('click', function () { openSheet({ type: 'picker' }, open); });
         setChildren($('f-pick-panel'), [el('p', { class: 'o-hl', text: t('form.modelPickNone') }), open]);
       }
+    }
+
+    /**
+     * TICKET-088 (S-29.R2 to R7): for a chosen ready-made model the size fieldset replaces the
+     * measurements section: chips in the server's order (sold out struck, disabled, with its own label;
+     * «آخر …» for 1 to 5), the note of a per-size refusal, and the abaya picture with the size badge (or
+     * the empty slot and its caption). The chips are rebuilt only when the model, its sizes or the
+     * language change (W3), so a keyboard user moving between them keeps her focus.
+     */
+    function renderSize() {
+      const m = chosenModel(st, st.doc);
+      const ready = !!m && m.kind === READY_MADE;
+      $('f-size').hidden = !ready;
+      $('f-meas').hidden = ready;
+      const list = $('f-size-list');
+      renderOnce(list, ready ? JSON.stringify([st.lang, m.code, m.sizes]) : '', function () {
+        return ready ? m.sizes.map(sizeChip) : [];
+      });
+      list.querySelectorAll('input').forEach(function (i) { i.checked = i.value === st.size; });
+      const note = $('f-size-note');
+      const n = ready ? st.sizeNote : null;
+      note.hidden = !n;
+      renderOnce(note, n ? [st.lang, n.id, n.size].join('|') : '', function () {
+        return n ? [el('div', { class: 'o-note o-note--sand', role: 'alert', tabindex: '-1' },
+          [icon('info'), el('p', {}, [frag(n.id, { size: sizeVar(n.size) })])])] : [];
+      });
+      const size = ready ? m.size : null;
+      const pic = $('f-size-pic');
+      const badge = $('f-size-badge');
+      badge.className = 'o-szb' + (size ? (size === FREE_SIZE ? ' o-szb--free' : '') : ' o-szb--empty');
+      setChildren(badge, size ? [sizeNode(size)] : []);
+      if (size) {
+        pic.setAttribute('role', 'img');
+        pic.setAttribute('aria-label', fillText(t('size.pictureAlt'), { size: sizeText(S, st.lang, size) }));
+        pic.removeAttribute('aria-hidden');
+      } else {
+        pic.removeAttribute('role');
+        pic.removeAttribute('aria-label');
+        pic.setAttribute('aria-hidden', 'true');
+      }
+      $('f-size-empty').hidden = !!size;
+      syncChecked();
+    }
+    function sizeChip(s) {
+      const out = s.available_pieces === 0;
+      const hint = sizeHint(s);
+      const input = el('input', {
+        type: 'radio', name: 'size', value: s.size_code, disabled: out, 'aria-disabled': out ? 'true' : null,
+        'aria-label': out ? fillText(t('size.chipSoldOutLabel'), { size: sizeText(S, st.lang, s.size_code) }) : null,
+      });
+      input.addEventListener('change', function () { chooseSize(s.size_code); });
+      return el('label', { class: 'o-szc' + (out ? ' is-out' : hint ? ' is-left' : '') }, [
+        input, el('b', {}, [sizeNode(s.size_code)]), hint ? el('small', {}, [frag(hint.id, hint.vars)]) : null]);
+    }
+    function chooseSize(code) {
+      st.size = code;
+      st.sizeNote = null;
+      st.stock = null;
+      clampPieces();
+      recheck('size');
+      recheck('pieces');
+      renderSize();
+      renderPieces();
     }
 
     function renderBranchField() {
@@ -1301,9 +1529,10 @@
       const note = $('o-stock');
       note.hidden = st.stock === null;
       const s = st.stock;
-      renderOnce(note, s === null ? '' : [st.lang, s.id, s.count].join('|'), function () {
+      // TICKET-088: send.sizeStockShort also names the size.
+      renderOnce(note, s === null ? '' : [st.lang, s.id, s.count, s.size].join('|'), function () {
         return s === null ? [] : [el('div', { class: 'o-note o-note--sand', role: 'alert', tabindex: '-1' },
-          [icon('info'), el('p', {}, [frag(s.id, s.count === null ? {} : { count: ltr(String(s.count)) })])])];
+          [icon('info'), el('p', {}, [frag(s.id, s.count === null ? {} : { count: ltr(String(s.count)), size: s.size ? sizeVar(s.size) : null })])])];
       });
     }
     /** The line under the stepper (only N left / cap reached), hidden while the pieces show an error;
@@ -1330,8 +1559,13 @@
       setChildren($('f-notes-count'), [el('bdi', { dir: 'ltr' }, [frag('form.counter', {
         count: String($('f-notes').value.length), max: '500' })])]);
     }
+    /** The date's minimum and its help: the chosen model's kind decides (today for a ready-made one). */
     function renderDateHelp() {
-      const d = formatDate(st.doc.min_desired_date);
+      const min = minDesiredDate(st.doc, chosenModel(st, st.doc));
+      const date = $('f-date');
+      if (min) date.setAttribute('min', min);
+      else date.removeAttribute('min');
+      const d = formatDate(min);
       const help = $('f-date-help');
       help.hidden = !d || !!st.errors.date;
       setChildren(help, d ? [frag('form.dateHelp', { date: ltr(d) })] : []);
@@ -1354,6 +1588,7 @@
       showError('f-phone-err', 'f-phone', e.phone);
       showError('f-model-err', 'f-model', e.model);
       showError('f-insta-err', 'f-insta', e.insta);
+      showError('f-size-err', 'f-size', e.size);
       showError('f-branch-err', 'f-branch', e.branch);
       MEAS_KEYS.forEach(function (k) { showError('m-' + k + '-err', 'm-' + k, e['meas.' + k]); });
       showError('f-pieces-err', 'f-pieces', e.pieces);
@@ -1411,6 +1646,9 @@
       if (!c) return;
       const model = c.kind === 'pick' ? [ltr(c.code), c.name] : t('form.modelInstagram');
       setChildren($('o-sum-model'), [frag('confirm.summaryModel', { model: model })]);
+      // S-29.R8: the size right after the model line (a ready-made order only).
+      $('o-sum-size').hidden = !c.size;
+      setChildren($('o-sum-size'), c.size ? [frag('confirm.summarySize', { size: sizeVar(c.size) })] : []);
       // S-29c.4: the pieces, then the price (1 piece) or the total (2 or more) the page showed.
       setChildren($('o-sum-pieces'), [frag('confirm.summaryPieces', { pieces: ltr(String(c.pieces)) })]);
       const amount = c.total ? frag('form.total', { total: ltr(c.total) }) : c.price ? frag('model.price', { amount: ltr(c.price) }) : null;
@@ -1425,7 +1663,7 @@
 
     /** Radio labels carry .is-checked (styling without :has()). */
     function syncChecked() {
-      doc.querySelectorAll('.o-rc, .o-chip').forEach(function (l) {
+      doc.querySelectorAll('.o-rc, .o-chip, .o-szc').forEach(function (l) {
         const i = l.querySelector('input');
         l.classList.toggle('is-checked', !!(i && i.checked));
       });
@@ -1442,14 +1680,21 @@
       clampPieces();
       st.stock = null;
       recheck('pieces');
+      recheck('size');
+      recheck('date');
       renderModels();
       renderKind();
       renderPick();
+      renderSize();
       renderPieces();
+      renderDateHelp();
       syncChecked();
     }
     function choose(code) {
       st.kind = 'pick';
+      // TICKET-088: another model starts without a size (a FREE-only one with FREE); the same one keeps it.
+      st.size = sizeChoice(modelByCode(code), code === st.chosen ? st.size : null);
+      st.sizeNote = null;
       st.chosen = code;
       delete st.errors.model;
       closeSheet();
@@ -1526,6 +1771,8 @@
       } else if (first === 'model') {
         const radios = Array.from(doc.querySelectorAll('input[name="mkind"]')).filter(function (r) { return !r.closest('[hidden]'); });
         target = radios.find(function (r) { return r.checked; }) || radios[0];
+      } else if (first === 'size') {
+        target = doc.querySelector('#f-size-list input:not(:disabled)'); // the first size that can be chosen
       } else if (first === 'branch') {
         target = doc.querySelector('input[name="branch"]');
       } else {
@@ -1575,10 +1822,12 @@
       const v = values();
       st.alert = null;
       st.stock = null;
+      st.sizeNote = null;
       st.errors = validate(v, st.doc);
       st.summary = Object.keys(st.errors).length ? 'form.errorSummary' : null;
       renderErrors();
       renderAlert();
+      renderSize();
       if (st.summary) return focusFirstError;
       return send(v);
     }
@@ -1626,6 +1875,7 @@
       }
       if (o.kind === 'na') return showNa;
       if (o.kind === 'stock') return stockRefused(o, sent);
+      if (o.kind === 'size') return sizeRefused(sent);
       if (o.kind === 'alert') {
         st.alert = o;
         return showAlert;
@@ -1668,7 +1918,7 @@
      * by itself and the next send has a new client_request_id (send() cleared st.last).
      */
     async function stockRefused(o, sent) {
-      const form = { kind: st.kind, chosen: st.chosen, pieces: piecesValue() };
+      const form = { kind: st.kind, chosen: st.chosen, size: st.size, pieces: piecesValue() };
       const available = usableStock(o.available, sent.pieces);
       if (available === null) {
         const r = await fetchDoc(true);
@@ -1680,14 +1930,36 @@
         refreshForm(false);
       }
       const s = stockOutcome(form, sent, st.doc, available);
-      Object.assign(st, { doc: s.doc, kind: s.kind, chosen: s.chosen, stock: s.stock, alert: s.alert });
+      Object.assign(st, { doc: s.doc, kind: s.kind, chosen: s.chosen, size: s.size, stock: s.stock, sizeNote: s.sizeNote, alert: s.alert });
       if (Number.isInteger(s.pieces)) $('f-pieces').value = String(s.pieces);
       renderAll();
+      if (s.sizeNote) return focusSizeNote;
       if (s.stock === null) return focusAlert;
       return function () {
         const n = $('o-stock').firstChild;
         if (n) { scrollToNode($('f-pieces').closest('.o-f')); n.focus({ preventScroll: true }); }
       };
+    }
+    function focusSizeNote() {
+      const n = $('f-size-note').firstChild;
+      if (n) { scrollToNode($('f-size')); n.focus({ preventScroll: true }); }
+    }
+
+    /** 422 size_not_offered (TICKET-088, sizeRefusal) for the request [sent]: the document is re-read
+     * (the stopped size leaves the chips and the choice); her other values stay; nothing is resent. */
+    async function sizeRefused(sent) {
+      const form = { kind: st.kind, chosen: st.chosen, size: st.size };
+      const r = await fetchDoc(true);
+      if (r === 'na') return showNa;
+      if (r !== 'ok') {
+        st.alert = { alert: 'send.server', retry: true };
+        return showAlert;
+      }
+      const s = sizeRefusal(form, sent, st.doc);
+      st.sizeNote = s.sizeNote;
+      st.alert = s.alert;
+      refreshForm(false);
+      return s.sizeNote ? focusSizeNote : focusAlert;
     }
 
     /** After a new document: keep what is still offered (model, branch), new date limit. [markLost]
@@ -1696,11 +1968,9 @@
       const kept = afterRefresh(st, st.doc);
       st.kind = kept.kind;
       st.chosen = kept.chosen;
+      st.size = kept.size;
       st.branchId = kept.branchId;
       if (kept.lostModel && markLost !== false) st.note = true;
-      const date = $('f-date');
-      if (st.doc.min_desired_date) date.setAttribute('min', st.doc.min_desired_date);
-      else date.removeAttribute('min');
       renderAll();
     }
 
@@ -1747,7 +2017,9 @@
       const on = st.kind === 'pick' && st.chosen === m.code;
       setChildren(body, [
         gallery,
+        readyTag(m, false),
         priceLine(m),
+        sizesLine(m),
         leftSpan(stockLeft(m), false),
         m.description ? el('p', { class: 'o-desc', text: m.description }) : null,
         el('p', { class: 'o-small' }, [frag('model.code', { code: ltr(m.code) })]),
@@ -1901,6 +2173,8 @@
     parseMeasure: parseMeasure, formatAmount: formatAmount, modelPrice: modelPrice, formatDate: formatDate,
     pieceCap: pieceCap, stockLeft: stockLeft, piecesHelp: piecesHelp, orderTotal: orderTotal, chosenModel: chosenModel,
     keepsRequestId: keepsRequestId, stockRefusal: stockRefusal, goneTexts: goneTexts, findModel: findModel,
+    capText: capText, sizeHint: sizeHint, openSizes: openSizes, sizeChoice: sizeChoice, sizeText: sizeText,
+    minDesiredDate: minDesiredDate, sizeRefusal: sizeRefusal,
     usableStock: usableStock, stockOutcome: stockOutcome, goneAlert: goneAlert, stepperState: stepperState, renderOnce: renderOnce,
     modelKind: modelKind, createThrottle: createThrottle, createTokenBox: createTokenBox, fetchJson: fetchJson,
     docResult: docResult, loadView: loadView, isFramed: isFramed, uuidv4: uuidv4, text: text, fillParts: fillParts,

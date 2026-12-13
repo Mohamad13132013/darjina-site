@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 480" width="360" height="480">
+  <!-- Abaya with the chosen size (ready-made receipts and requests, BR-229, OQ-244 default). Created 2026-12-12 by the ux-designer.
+       Same garment outline as abaya-measurements.svg (same viewBox 0 0 360 480, same paths, stroke 2, round joins), WITHOUT
+       measurement lines, hotspots or anchors. Outline uses currentColor (flutter_svg SvgTheme.currentColor = onSurface).
+       For the PDF replace "currentColor" with "#191C1C" in the string before pw.SvgImage (the pdf package has no SvgTheme).
+       No text in this file: the size badge is drawn by the app / PDF builder on top of the picture (Stack), never mirrored in RTL.
+       Badge geometry in viewBox units (u = rendered width / 360):
+         centre (142, 284)  -> Flutter Alignment(-0.2111, 0.1833), pdf pw.Alignment(-0.2111, -0.1833) (pdf y axis points up)
+         height 84u, width = text width + 2 x 20u, min 104u, max 220u (the box id="size-slot" below is the maximum box)
+         corner radius 18u, border 3u (at least 1.5 dp / 1 pt) in primary #0E5A61, fill surfaceContainerLowest (#FFFFFF light, #0B0F0F dark; #FFFFFF on the PDF)
+         text: onSurface, weight 700, font size 56u, one line, scaled down (FittedBox scaleDown) to fit 180u; Noto Sans for a lettered size,
+         the UI/PDF font of the language for the translated FREE label. The badge masks the front-opening lines under it. -->
+  <g id="garment" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M116 24 L137 60"/>
+    <path d="M164 24 L143 60"/>
+    <path d="M137 60 L137 448"/>
+    <path d="M143 60 L143 448"/>
+    <path d="M116 24 Q98 36 72 46 C62 100 44 180 22 220 L56 238 L96 86"/>
+    <path d="M98 92 C90 140 76 210 70 260 C64 320 58 390 54 448"/>
+    <path d="M54 448 Q148 452 242 448"/>
+    <path d="M164 24 Q182 40 210 44 L332 38 L326 106 L214 100 Q196 100 194 116 C194 140 204 160 208 190 C216 260 230 360 242 448"/>
+  </g>
+  <rect id="size-slot" x="32" y="242" width="220" height="84" rx="18" fill="none" stroke="none"/>
+</svg>
