@@ -168,17 +168,26 @@ How it works:
   - Refusals: no size → `err.sizeRequired` (also `422 size_required`, after a re-read); `409
     stock_insufficient` for the size: a count above 0 lowers the pieces (`send.sizeStockShort` above the
     button), 0 marks the chip sold out and clears the choice (`send.sizeSoldOut` at the fieldset), no size
-    left → the friendly note as for any sold-out model; `422 size_not_offered` re-reads the document (the
-    chip and the choice go, `send.sizeUnavailable`). Every typed value stays; nothing is resent by itself.
+    left → the friendly note as for any sold-out model; a 409 for a size missing from the document counts
+    as sold out for that size (never «only N left» without a chip); `422 size_not_offered` re-reads the
+    document and, even when the re-read (or a failed re-read) still lists it, removes the size sent (the
+    chip and the choice go, `send.sizeUnavailable`; no size with pieces left → the friendly note). Every
+    typed value stays; nothing is resent by itself; after `size_required` / `size_not_offered` the next
+    send has a new `client_request_id` (nothing was stored).
+  - Document re-read (failing image, refusals): a chosen size that sold out or left is cleared with
+    `send.sizeSoldOut` / `send.sizeUnavailable`; pieces above the size's stock are lowered to it with the
+    cap note above the button (`form.piecesCapSize`). The chosen-model card shows the sizes line too.
   - Confirmation: `confirm.summarySize` after the model line; WhatsApp `wa.modelSize` (1 piece) or
-    `wa.modelSizePieces`.
+    `wa.modelSizePieces`; with 2+ pieces and no total (never for a listed model) `wa.modelPiecesNoTotal`
+    followed by the size line `confirm.summarySize` (the deck has no sized no-total template).
   - A function answer without `kind` / `sizes` (before TICKET-085): every model is made to measure and the
     page is exactly as before.
   - `order-strings.js` now also carries the six ids of ADR-0041 (`branch.*`, `privacy.*`, TICKET-068, not
     used yet): the strings file holds every id of the web copy deck (the deck test compares them).
 - Owner-written texts are always written as text (`textContent`), never parsed as markup.
 - A new `client_request_id` whenever the form content changes; a resend of the unchanged form (lost
-  answer, bot check failed, rate limit) reuses it, with a fresh Turnstile token each time. Switching the
+  answer, bot check failed, rate limit) reuses it, with a fresh Turnstile token each time; a stock or
+  size refusal stored nothing, so the next send has a new one. Switching the
   page language does not change the content (the language is still sent).
 - Inside another site's frame the page shows "not available" and never the form. A function that is not
   deployed (platform 404) or that cannot be reached twice in a row (also how a CORS refusal looks) shows

@@ -1421,13 +1421,14 @@ test('TICKET-088: 422 size_not_offered re-reads the page; the stopped size leave
   const sent = { code: 'rm1', size: 'L', pieces: 1 };
   const form = { kind: 'pick', chosen: 'rm1', size: 'L' };
   const noL = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'S', available_pieces: 2 }, { size_code: 'M', available_pieces: 5 }] }, M1R]), 'https:');
-  assert.deepEqual(O.sizeRefusal(form, sent, noL), { alert: null, sizeNote: { id: 'send.sizeUnavailable', size: 'L' } });
+  const s = O.sizeRefusal(form, sent, noL);
+  assert.deepEqual([s.alert, O.findModel(s.doc, 'rm1').sizes.map((x) => x.size_code)], [null, ['S', 'M']]);
   assert.deepEqual(O.afterRefresh(form, noL), { kind: 'pick', chosen: 'rm1', size: null, branchId: null, lostModel: false });
+  assert.deepEqual(O.sizeAfterRefresh({ ...form, pieces: 1 }, s.doc).sizeNote, { id: 'send.sizeUnavailable', size: 'L' });
   const noModel = O.sanitizeDoc(rawR([M1R]), 'https:');
-  assert.deepEqual(O.sizeRefusal(form, sent, noModel), { alert: { gone: true }, sizeNote: null });
-  const server = { alert: { alert: 'send.server', retry: true }, sizeNote: null };
-  assert.deepEqual(O.sizeRefusal(form, sent, R), server, 'offered again on the re-read');
-  assert.deepEqual(O.sizeRefusal({ kind: 'pick', chosen: 'm1', size: null }, sent, noL), server, 'she chose another model while sending');
+  assert.deepEqual(O.sizeRefusal(form, sent, noModel), { doc: noModel, alert: { gone: true } });
+  const SERVER = { alert: 'send.server', retry: true };
+  assert.deepEqual(O.sizeRefusal({ kind: 'pick', chosen: 'm1', size: null }, sent, noL).alert, SERVER, 'she chose another model while sending');
   const src = read('assets/js/order.js');
   assert.match(src, /if \(o\.kind === 'size'\) return sizeRefused\(sent\);/);
   assert.match(fnBody(src, 'sizeRefused'), /const r = await fetchDoc\(true\);[\s\S]*const s = sizeRefusal\(form, sent, st\.doc\);[\s\S]*refreshForm\(false\);/);
@@ -1507,11 +1508,133 @@ test('TICKET-088 review fixes: refusals never point at a field the page does not
   // size_not_offered and the re-read lists the model as made to measure: send.server, not a hidden size note.
   const asMtm = O.sanitizeDoc(rawR([{ ...RM1, kind: 'MADE_TO_MEASURE', sizes: [] }]), 'https:');
   assert.deepEqual(O.sizeRefusal({ kind: 'pick', chosen: 'rm1', size: 'M' }, { code: 'rm1', size: 'M', pieces: 1 }, asMtm),
-    { alert: { alert: 'send.server', retry: true }, sizeNote: null });
+    { doc: asMtm, alert: { alert: 'send.server', retry: true } });
+  assert.deepEqual(O.sizeAfterRefresh({ kind: 'pick', chosen: 'rm1', size: 'M', pieces: 1 }, asMtm).sizeNote, null, 'no note at a hidden fieldset');
   // A sized order of 2 or more without a total (a priceless entry, never listed by the server).
   assert.equal(O.whatsappTemplate({ kind: 'model', size: 'M', pieces: 2, total: null }), 'wa.modelPiecesNoTotal');
   assert.equal(O.whatsappTemplate({ kind: 'model', size: 'M', pieces: 1, total: null }), 'wa.modelSize');
   assert.doesNotMatch(O.whatsappText(STRINGS, 'ar', { kind: 'model', code: 'rm1', name: 'n', size: 'M', pieces: 2, total: null, customerName: 'S' }), /\{\w+\}/);
+});
+
+// TICKET-088 architect review fixes W1-W7 (2026-12-13).
+
+/** The body of a top-level helper of order.js (2-space indented `function name() { ... }`). */
+const topBody = (src, name) => {
+  const m = new RegExp(`\\n  function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n  \\}`).exec(src);
+  assert.ok(m, `function ${name}`);
+  return m[1];
+};
+
+test('TICKET-088 review fix W1: the chosen-model card shows the sizes line of a ready-made model', () => {
+  const body = fnBody(read('assets/js/order.js'), 'renderPick');
+  assert.match(body, /priceLine\(m\), sizesLine\(m\), leftSpan\(stockLeft\(m\), false\)/, 'as on the card and in the sheet');
+  assert.match(fnBody(read('assets/js/order.js'), 'sizesLine'), /if \(m\.kind !== READY_MADE\) return null;/, 'nothing for made to measure');
+});
+
+test('TICKET-088 review fix W2: a 422 size_required / size_not_offered drops the request id', () => {
+  const sizeRequired = O.outcome(422, { error: 'size_required' });
+  const notOffered = O.outcome(422, { error: 'size_not_offered' });
+  assert.equal(O.keepsRequestId(sizeRequired), false);
+  assert.equal(O.keepsRequestId(notOffered), false);
+  for (const [status, body] of [[400, { error: 'invalid_phone' }], [400, { error: 'branch_inactive' }], [403, { error: 'bot_check_failed' }],
+    [500, null], [429, { error: 'limit_shop' }]]) {
+    assert.equal(O.keepsRequestId(O.outcome(status, body)), true, `${status} ${body && body.error}`);
+  }
+  // As send() does: the unchanged form sent again after a size refusal is a new request.
+  const fp = O.fingerprint(O.buildPayload(vR({}), R));
+  let last = { fp, id: 'first' };
+  if (!O.keepsRequestId(notOffered)) last = null;
+  assert.equal(O.requestIdFor(last, fp, () => 'second'), 'second');
+});
+
+test('TICKET-088 review fix W3: size_not_offered always clears the size with send.sizeUnavailable, also when the re-read still lists it', () => {
+  const sent = { code: 'rm1', size: 'L', pieces: 1 };
+  const form = { kind: 'pick', chosen: 'rm1', size: 'L' };
+  // The re-read (or the page's document when the re-read failed) still offers L with 1 piece.
+  const s = O.sizeRefusal(form, sent, R);
+  assert.equal(s.alert, null, 'no send.server Retry of the same payload');
+  assert.deepEqual(O.findModel(s.doc, 'rm1').sizes.map((x) => x.size_code), ['S', 'M', 'XL'], 'L leaves the chips');
+  assert.deepEqual(O.findModel(R, 'rm1').sizes.length, 4, 'the document passed in is not changed');
+  assert.equal(O.afterRefresh(form, s.doc).size, null, 'the choice is cleared');
+  assert.deepEqual(O.sizeAfterRefresh({ ...form, pieces: 1 }, s.doc).sizeNote, { id: 'send.sizeUnavailable', size: 'L' });
+  assert.deepEqual(O.validate(vR({ size: null, pieces: '1' }), s.doc).size, { id: 'err.sizeRequired' }, 'she chooses again');
+  // A FREE-only model whose only size was refused cannot be ordered: it leaves the grid (friendly note).
+  const free = O.sizeRefusal({ kind: 'pick', chosen: 'rm2', size: 'FREE' }, { code: 'rm2', size: 'FREE', pieces: 1 }, R);
+  assert.deepEqual([free.alert, free.doc.models.map((m) => m.code)], [{ gone: true }, ['rm1', 'm1']]);
+  // Never preselected again: FREE is gone with the model.
+  assert.equal(O.afterRefresh({ kind: 'pick', chosen: 'rm2', size: 'FREE' }, free.doc).chosen, null);
+  const body = fnBody(read('assets/js/order.js'), 'sizeRefused');
+  assert.doesNotMatch(body, /r !== 'ok'/, 'a failed re-read still applies the refusal');
+  assert.match(body, /st\.doc = s\.doc;/);
+});
+
+test('TICKET-088 review fix W4: a 409 for a size missing from the document is sold out for that size, never «only N left»', () => {
+  const noL = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'S', available_pieces: 2 }, { size_code: 'M', available_pieces: 5 }] }]), 'https:');
+  const r = O.stockRefusal(noL, 'rm1', 4, 3, 'L');
+  assert.deepEqual([r.action, r.count], ['sizeSoldOut', 0]);
+  const out = O.stockOutcome({ kind: 'pick', chosen: 'rm1', size: 'L', pieces: 4 }, { code: 'rm1', size: 'L', pieces: 4 }, noL, 3);
+  assert.deepEqual([out.chosen, out.size, out.stock, out.alert, out.sizeNote], ['rm1', null, null, null, { id: 'send.sizeSoldOut', size: 'L' }]);
+  // No size with pieces left besides the missing one: the model itself is sold out.
+  const onlyOut = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'S', available_pieces: 0 }, { size_code: 'M', available_pieces: 1 }] }, M1R]), 'https:');
+  const lastOne = { ...onlyOut, models: onlyOut.models.map((m) => (m.code === 'rm1' ? { ...m, sizes: [m.sizes[0]] } : m)) };
+  assert.equal(O.stockRefusal(lastOne, 'rm1', 2, 1, 'L').action, 'soldOut');
+});
+
+test('TICKET-088 review fix W5: a background refresh never clears the size silently and clamps pieces above its stock', () => {
+  const form = (size, pieces) => ({ kind: 'pick', chosen: 'rm1', size, pieces });
+  const NONE = { sizeNote: null, pieces: 2, stock: null };
+  // L sold out meanwhile (still listed at 0): cleared with send.sizeSoldOut.
+  const lOut = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'S', available_pieces: 2 }, { size_code: 'L', available_pieces: 0 }] }]), 'https:');
+  assert.deepEqual(O.sizeAfterRefresh(form('L', 1), lOut), { sizeNote: { id: 'send.sizeSoldOut', size: 'L' }, pieces: 1, stock: null });
+  assert.equal(O.afterRefresh(form('L', 1), lOut).size, null);
+  // L withdrawn (no longer listed): send.sizeUnavailable.
+  const noL = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'S', available_pieces: 2 }] }]), 'https:');
+  assert.deepEqual(O.sizeAfterRefresh(form('L', 1), noL).sizeNote, { id: 'send.sizeUnavailable', size: 'L' });
+  // M fell from 5 to 2 while she had 4: lowered to 2 with the cap note; the size stays.
+  const m2 = O.sanitizeDoc(rawR([{ ...RM1, sizes: [{ size_code: 'M', available_pieces: 2 }, { size_code: 'S', available_pieces: 9 }] }]), 'https:');
+  assert.deepEqual(O.sizeAfterRefresh(form('M', 4), m2), { sizeNote: null, pieces: 2, stock: { id: 'form.piecesCapSize', count: 2, size: 'M' } });
+  assert.equal(O.afterRefresh(form('M', 4), m2).size, 'M');
+  assert.equal(O.fillText(STRINGS.en['form.piecesCapSize'], { count: '2', size: 'M' }), 'Most you can order in this size: 2');
+  // Nothing changed: no note, the pieces as typed (also an empty field, NaN).
+  assert.deepEqual(O.sizeAfterRefresh(form('M', 2), m2), NONE);
+  assert.deepEqual(O.sizeAfterRefresh(form('M', NaN), m2).stock, null);
+  assert.deepEqual(O.sizeAfterRefresh({ kind: 'pick', chosen: 'm1', size: null, pieces: 2 }, R), NONE, 'made to measure');
+  assert.deepEqual(O.sizeAfterRefresh({ kind: 'insta', chosen: 'rm1', size: 'L', pieces: 2 }, noL), NONE, 'a link: no size fieldset');
+  const body = fnBody(read('assets/js/order.js'), 'refreshForm');
+  assert.match(body, /const sized = sizeAfterRefresh\(\{ kind: st\.kind, chosen: st\.chosen, size: st\.size, pieces: piecesValue\(\) \}, st\.doc\);/);
+  assert.match(body, /if \(sized\.sizeNote\) st\.sizeNote = sized\.sizeNote;/);
+  assert.match(body, /st\.stock = sized\.stock;\s+\$\('f-pieces'\)\.value = String\(sized\.pieces\);/);
+  assert.match(fnBody(read('assets/js/order.js'), 'onImageError'), /if \(r === 'ok'\) refreshForm\(\);/, 'the background refresh goes through it');
+});
+
+test('TICKET-088 review fix W6: the WhatsApp text of a sized order without a total still names the size', () => {
+  const info = { kind: 'model', code: 'rm1', name: 'n', size: 'M', pieces: 3, total: null, customerName: 'Sara' };
+  assert.equal(O.whatsappText(STRINGS, 'en', info),
+    'Hello, I sent a request from your Darjina page for the model rm1 n, 3 pieces. Name: Sara. Size: M');
+  assert.equal(O.whatsappText(STRINGS, 'ar', info),
+    O.fillText(STRINGS.ar['wa.modelPiecesNoTotal'], { code: 'rm1', name: 'n', pieces: '3', customerName: 'Sara' }) + ' المقاس: M');
+  assert.match(O.whatsappText(STRINGS, 'en', { ...info, size: 'FREE' }), / Size: Free size$/);
+  // Every other template is unchanged: made to measure without a total, sized with a total or 1 piece.
+  assert.equal(O.whatsappText(STRINGS, 'en', { ...info, size: null }),
+    'Hello, I sent a request from your Darjina page for the model rm1 n, 3 pieces. Name: Sara.');
+  assert.doesNotMatch(O.whatsappText(STRINGS, 'en', { ...info, total: '66.000' + NBSP + 'BHD' }), /Size: M/);
+  assert.doesNotMatch(O.whatsappText(STRINGS, 'en', { ...info, pieces: 1 }), /Size: M/);
+});
+
+test('TICKET-088 review fix W7: one left-hint helper and one size-to-text mapping', () => {
+  const MODEL = ['model.left1', 'model.left2', 'model.leftFew'];
+  assert.deepEqual([1, 2, 3, 5].map((n) => O.leftHint(n, MODEL).id), ['model.left1', 'model.left2', 'model.leftFew', 'model.leftFew']);
+  assert.deepEqual(O.leftHint(4, MODEL).vars, { count: { text: '4', ltr: true } });
+  for (const n of [0, 6, null, '3', 2.5]) assert.equal(O.leftHint(n, MODEL), null, String(n));
+  assert.deepEqual(O.sizeLabel(STRINGS, 'en', 'FREE'), { text: 'Free size', ltr: false });
+  assert.deepEqual(O.sizeLabel(STRINGS, 'ar', 'XL'), { text: 'XL', ltr: true });
+  const src = read('assets/js/order.js');
+  assert.match(topBody(src, 'stockLeft'), /return leftHint\(/);
+  assert.match(topBody(src, 'sizeHint'), /leftHint\(n, \['size\.chipLeft1', 'size\.chipLeft2', 'size\.chipLeftFew'\]\)/);
+  assert.match(topBody(src, 'sizeText'), /return sizeLabel\(strings, lang, code\)\.text;/);
+  assert.match(fnBody(src, 'sizeVar'), /return sizeLabel\(S, st\.lang, code\);/);
+  assert.match(fnBody(src, 'sizeNode'), /const l = sizeVar\(code\);/);
+  assert.equal((src.match(/'size\.free'/g) || []).length, 1, 'FREE mapped to text in one place (sizeLabel)');
 });
 
 
