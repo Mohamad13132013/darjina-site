@@ -3,5 +3,6 @@ Allow: /
 Disallow: /tools/
 Disallow: /content/
 Disallow: /o/
+Disallow: /social/
 
 Sitemap: https://darjina.com/sitemap.xml
